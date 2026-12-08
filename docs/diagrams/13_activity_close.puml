@@ -1,0 +1,19 @@
+@startuml
+!include style.iuml
+title Activity diagram: closing a session
+start
+:Press Close Register;
+if (Any orders still open?) then (yes)
+  :List the open orders;
+  :Pay or cancel each one;
+endif
+:Server calculates expected cash\n(opening + cash payments + cash in - cash out);
+:Cashier counts the drawer and enters counted cash;
+:Server computes difference (counted - expected);
+if (Difference above threshold?) then (yes)
+  :Flag session for manager review;
+endif
+:Session becomes closed;
+:Generate and store closing report;
+stop
+@enduml

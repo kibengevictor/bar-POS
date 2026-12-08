@@ -1,0 +1,15 @@
+@startuml
+!include style.iuml
+title State machine: Order
+[*] --> Open : create\n[open session exists]
+Open --> Open : add or edit lines,\nset tab or table,\npartial payment
+Open --> Paid : payments equal total\n(checked on the server)
+Open --> Cancelled : cancel\n[reason required]
+Paid --> [*]
+Cancelled --> [*]
+note right of Paid
+  Paid orders are final.
+  A refund creates a new order
+  with negative lines.
+end note
+@enduml

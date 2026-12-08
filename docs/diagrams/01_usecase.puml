@@ -1,0 +1,49 @@
+@startuml
+!include style.iuml
+left to right direction
+actor Cashier
+actor Manager
+actor Owner
+actor "MoMo provider\n(later)" as MoMo
+actor "URA EFRIS\n(later)" as EFRIS
+Cashier <|-- Manager
+Manager <|-- Owner
+rectangle "Bar POS" {
+  usecase "Open register session" as U1
+  usecase "Take order" as U2
+  usecase "Open or resume tab / table" as U3
+  usecase "Take payment" as U4
+  usecase "Print receipt" as U5
+  usecase "Record cash in/out" as U6
+  usecase "Close register session" as U7
+  usecase "Void sent line" as U8
+  usecase "Approve void or discount" as U9
+  usecase "Refund order" as U10
+  usecase "Manage catalogue and prices" as U11
+  usecase "Manage stock and recipes" as U12
+  usecase "View reports" as U13
+  usecase "View audit log" as U14
+  usecase "Configure business, taxes,\npayment methods" as U15
+  usecase "Manage users and roles" as U16
+}
+Cashier --> U1
+Cashier --> U2
+Cashier --> U3
+Cashier --> U4
+Cashier --> U6
+Cashier --> U7
+Cashier --> U8
+Manager --> U9
+Manager --> U10
+Manager --> U11
+Manager --> U12
+Manager --> U13
+Manager --> U14
+Owner --> U15
+Owner --> U16
+U2 ..> U3 : <<extend>>
+U4 ..> U5 : <<include>>
+U9 ..> U8 : <<extend>>
+U4 --> MoMo
+U5 --> EFRIS
+@enduml

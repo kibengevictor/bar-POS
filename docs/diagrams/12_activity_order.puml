@@ -1,0 +1,18 @@
+@startuml
+!include style.iuml
+title Activity diagram: building an order
+start
+:Start order (direct sale, tab or table);
+repeat
+  :Tap product or scan barcode;
+  :Edit quantity, note or discount;
+repeat while (More items?) is (yes) not (no)
+if (Keep order open?) then (yes)
+  :Set tab name or table;
+  :Save order as open;
+  stop
+else (no)
+  :Go to payment;
+  stop
+endif
+@enduml

@@ -1,0 +1,53 @@
+@startuml
+!include style.iuml
+hide empty methods
+hide circle
+skinparam classAttributeIconSize 0
+title Class diagram: catalogue and stock domain
+class Category {
+  id : uuid
+  name : text
+  sort_order : int
+  color : text
+  active : boolean
+}
+class Product {
+  id : uuid
+  name : text
+  family : text
+  price : bigint
+  tax_rate_bp : int
+  barcode : text
+  track_stock : boolean
+  active : boolean
+}
+class RecipeItem {
+  quantity : numeric
+}
+class StockItem {
+  id : uuid
+  name : text
+  base_unit : ml | g | unit
+  on_hand : numeric
+  reorder_level : numeric
+}
+class StockMovement {
+  kind : opening | receipt | sale | refund_return | adjustment | wastage
+  quantity : numeric
+  reason : text
+  created_at : timestamptz
+}
+class OrderLine
+Category "1" o-- "0..*" Category : parent
+Category "1" o-- "0..*" Product
+Product "1" *-- "0..*" RecipeItem
+RecipeItem "0..*" --> "1" StockItem
+StockItem "1" *-- "0..*" StockMovement
+StockMovement "0..*" --> "0..1" OrderLine : caused by
+OrderLine "0..*" --> "1" Product
+note bottom of RecipeItem
+  Gin Single = 50 ml Gin
+  Gin Double = 100 ml Gin
+  Gin and Tonic = 50 ml Gin + 200 ml Tonic
+end note
+@enduml

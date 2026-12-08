@@ -1,0 +1,31 @@
+@startuml
+!include style.iuml
+title Package diagram: monorepo structure
+package "apps/web" as W {
+}
+package "apps/api" as A {
+}
+package "packages/shared" as S {
+}
+package "db" as D {
+}
+note right of W
+  register, back-office,
+  offline (Dexie, outbox)
+end note
+note left of A
+  routes, services,
+  data access
+end note
+note bottom of S
+  Zod schemas, money and tax
+  helpers, error codes
+end note
+note bottom of D
+  migrations, seed data
+end note
+W -[hidden]right- A
+W ..> S : imports
+A ..> S : imports
+A ..> D : runs migrations
+@enduml

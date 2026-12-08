@@ -1,0 +1,19 @@
+@startuml
+!include style.iuml
+title Activity diagram: paying an order
+start
+repeat
+  :Add payment (method, amount, reference);
+  :Server stores payment and\nrecomputes paid total;
+repeat while (Amount still due?) is (yes) not (no)
+if (Cash tendered more than due?) then (yes)
+  :Record change as a\nnegative cash payment;
+endif
+:Server marks order paid\nand assigns receipt number;
+:Server deducts stock\n(same transaction);
+:Show or print receipt;
+if (Cash sale?) then (yes)
+  :Open cash drawer;
+endif
+stop
+@enduml

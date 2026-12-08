@@ -1,0 +1,14 @@
+@startuml
+!include style.iuml
+title State machine: Payment
+[*] --> Confirmed : cash, card or manual MoMo\n[amount valid]
+[*] --> Pending : automatic MoMo request\n(later)
+Pending --> Confirmed : provider callback: success\n(idempotent on provider reference)
+Pending --> Failed : provider callback: failure\nor timeout
+Confirmed --> [*]
+Failed --> [*]
+note bottom of Failed
+  A failed payment leaves the order open.
+  The cashier can retry or choose another method.
+end note
+@enduml

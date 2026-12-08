@@ -1,0 +1,146 @@
+@startuml
+!include style.iuml
+hide circle
+skinparam linetype ortho
+title Entity-relationship diagram (core tables)
+entity businesses {
+  * id : uuid <<PK>>
+  --
+  name
+  tin
+  currency
+}
+entity users {
+  * id : uuid <<PK>>
+  --
+  * business_id <<FK>>
+  username
+  role
+}
+entity registers {
+  * id : uuid <<PK>>
+  --
+  * business_id <<FK>>
+  name
+}
+entity sessions {
+  * id : uuid <<PK>>
+  --
+  * register_id <<FK>>
+  * opened_by <<FK>>
+  status
+  opening_cash
+  counted_cash
+}
+entity orders {
+  * id : uuid <<PK>>
+  --
+  * session_id <<FK>>
+  table_id <<FK>>
+  refund_of_order_id <<FK>>
+  receipt_no
+  status
+  tab_name
+  total
+}
+entity order_lines {
+  * id : uuid <<PK>>
+  --
+  * order_id <<FK>>
+  * product_id <<FK>>
+  refunded_line_id <<FK>>
+  qty
+  unit_price
+}
+entity payments {
+  * id : uuid <<PK>>
+  --
+  * order_id <<FK>>
+  * payment_method_id <<FK>>
+  amount
+  is_change
+  reference
+}
+entity payment_methods {
+  * id : uuid <<PK>>
+  --
+  * business_id <<FK>>
+  name
+  is_cash
+}
+entity cash_movements {
+  * id : uuid <<PK>>
+  --
+  * session_id <<FK>>
+  kind
+  amount
+  reason
+}
+entity products {
+  * id : uuid <<PK>>
+  --
+  * category_id <<FK>>
+  name
+  price
+}
+entity categories {
+  * id : uuid <<PK>>
+  --
+  parent_id <<FK>>
+  name
+}
+entity recipe_items {
+  * id : uuid <<PK>>
+  --
+  * product_id <<FK>>
+  * stock_item_id <<FK>>
+  quantity
+}
+entity stock_items {
+  * id : uuid <<PK>>
+  --
+  name
+  base_unit
+  on_hand
+}
+entity stock_movements {
+  * id : uuid <<PK>>
+  --
+  * stock_item_id <<FK>>
+  order_line_id <<FK>>
+  kind
+  quantity
+}
+entity tables {
+  * id : uuid <<PK>>
+  --
+  name
+}
+entity audit_log {
+  * id : uuid <<PK>>
+  --
+  actor_id <<FK>>
+  action
+  before
+  after
+}
+businesses ||--o{ users
+businesses ||--o{ registers
+businesses ||--o{ payment_methods
+registers ||--o{ sessions
+users ||--o{ sessions
+sessions ||--o{ orders
+sessions ||--o{ cash_movements
+orders ||--|{ order_lines
+orders ||--o{ payments
+payment_methods ||--o{ payments
+tables |o--o{ orders
+orders |o--o{ orders
+products ||--o{ order_lines
+categories ||--o{ products
+products ||--o{ recipe_items
+stock_items ||--o{ recipe_items
+stock_items ||--o{ stock_movements
+order_lines |o--o{ stock_movements
+users |o--o{ audit_log
+@enduml

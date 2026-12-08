@@ -1,0 +1,100 @@
+@startuml
+!include style.iuml
+hide empty methods
+hide circle
+skinparam classAttributeIconSize 0
+title Class diagram: sales and cash domain
+class Business {
+  id : uuid
+  name : text
+  tin : text
+  currency : text
+  timezone : text
+}
+class User {
+  id : uuid
+  username : text
+  role : owner | manager | cashier
+  max_discount_bp : int
+  active : boolean
+}
+class Register {
+  id : uuid
+  name : text
+  active : boolean
+}
+class Session {
+  id : uuid
+  number : text
+  status : open | closing | closed
+  opening_cash : bigint
+  expected_cash : bigint
+  counted_cash : bigint
+  cash_difference : bigint
+}
+class "Order" as Ord {
+  id : uuid
+  receipt_no : text
+  status : open | paid | cancelled
+  tab_name : text
+  total : bigint
+  paid_total : bigint
+  change_total : bigint
+  version : int
+}
+class OrderLine {
+  id : uuid
+  name_snapshot : text
+  unit_price : bigint
+  qty : int
+  discount_bp : int
+  tax_rate_bp : int
+  line_total : bigint
+  voided_at : timestamptz
+}
+class Payment {
+  id : uuid
+  amount : bigint
+  is_change : boolean
+  reference : text
+  status : pending | confirmed | failed
+}
+class PaymentMethod {
+  name : text
+  kind : cash | mobile_money | card | other
+  is_cash : boolean
+}
+class CashMovement {
+  kind : in | out
+  amount : bigint
+  reason : text
+}
+class "Table" as Tbl {
+  name : text
+  floor_name : text
+}
+class AuditLog {
+  action : text
+  entity_type : text
+  before : jsonb
+  after : jsonb
+  reason : text
+}
+class Product
+Business "1" *-- "0..*" User
+Business "1" *-- "0..*" Register
+Business "1" *-- "0..*" Tbl
+Business "1" *-- "0..*" PaymentMethod
+Register "1" -- "0..*" Session
+User "1" -- "0..*" Session : opens
+Session "1" *-- "0..*" Ord
+Session "1" *-- "0..*" CashMovement
+Ord "1" *-- "1..*" OrderLine
+Ord "1" *-- "0..*" Payment
+Payment "0..*" --> "1" PaymentMethod
+Ord "0..*" --> "0..1" Tbl
+Ord "0..*" --> "0..1" Ord : refund_of
+OrderLine "0..*" --> "1" Product
+OrderLine "0..*" --> "0..1" OrderLine : refunded_line
+User "1" .. "0..*" AuditLog : actor
+@enduml

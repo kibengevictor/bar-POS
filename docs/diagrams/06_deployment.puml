@@ -1,0 +1,35 @@
+@startuml
+!include style.iuml
+title Deployment diagram (cloud server option)
+node "Bar premises" {
+  node "Android tablet or till laptop" as T {
+    [Browser or installed PWA] as B
+  }
+  node "Till computer (optional)" as TC {
+    [Print agent] as PA
+  }
+  node "Router with 4G backup" as RO
+  node "UPS" as UPS
+  [Receipt printer] as PR
+  [Cash drawer] as CD
+}
+node "Server (cloud VPS or mini PC)" as SRV {
+  node "Docker Compose" as DC {
+    [Reverse proxy (HTTPS)] as RP
+    [API container] as API
+    [PostgreSQL container] as PG
+  }
+}
+node "Off-site backup storage" as BK
+B --> RO
+PA --> RO
+RO --> RP : HTTPS
+RP --> API
+API --> PG
+PG ..> BK : encrypted daily dump
+B ..> PA : localhost
+PA --> PR : USB or LAN
+PR --> CD
+UPS ..> RO : power
+UPS ..> T : power
+@enduml

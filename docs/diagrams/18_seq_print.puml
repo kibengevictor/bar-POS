@@ -1,0 +1,21 @@
+@startuml
+!include style.iuml
+title Sequence: printing a receipt and opening the drawer
+participant "Register (PWA)" as R
+participant "Print agent" as G
+participant "Receipt printer" as P
+participant "Cash drawer" as D
+R -> G : POST localhost /print {receipt, open_drawer}
+alt agent reachable
+  G -> G : render ESC/POS bytes
+  G -> P : send bytes (USB or TCP 9100)
+  P --> G : ok
+  opt cash sale
+    G -> P : drawer kick command
+    P -> D : pulse
+  end
+  G --> R : 200 printed
+else agent not reachable
+  R -> R : fall back to browser print (no drawer kick)
+end
+@enduml

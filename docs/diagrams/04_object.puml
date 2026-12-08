@@ -1,0 +1,45 @@
+@startuml
+!include style.iuml
+hide circle
+title Object diagram: one paid tab (27,000 UGX) settled with cash and change
+object "s42 : Session" as s {
+  number = S-0042
+  status = open
+  opening_cash = 50000
+}
+object "o1 : Order" as o {
+  receipt_no = R-000123
+  status = paid
+  tab_name = Brian
+  total = 27000
+  paid_total = 27000
+  change_total = 3000
+}
+object "l1 : OrderLine" as l1 {
+  product = Mojito
+  qty = 2
+  unit_price = 12000
+  line_total = 24000
+}
+object "l2 : OrderLine" as l2 {
+  product = Water
+  qty = 1
+  unit_price = 3000
+  line_total = 3000
+}
+object "p1 : Payment" as p1 {
+  method = Cash
+  amount = 30000
+  is_change = false
+}
+object "p2 : Payment" as p2 {
+  method = Cash
+  amount = -3000
+  is_change = true
+}
+s -- o
+o -- l1
+o -- l2
+o -- p1
+o -- p2
+@enduml

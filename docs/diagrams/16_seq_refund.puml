@@ -1,0 +1,22 @@
+@startuml
+!include style.iuml
+title Sequence: refund
+actor Manager
+participant "Back office" as B
+participant "API" as A
+database "PostgreSQL" as DB
+Manager -> B : select order, lines and quantities
+B -> A : POST /orders/{id}/refund
+A -> A : check role is manager or owner
+A -> DB : load original order and earlier refunds
+A -> A : original paid? qty <= sold - refunded?
+alt valid
+  A -> DB : create refund order (negative lines, refund_of)
+  A -> DB : create negative payment
+  A -> DB : stock movements (return or wastage)
+  A -> DB : audit entry
+  A --> B : refund order
+else invalid
+  A --> B : 422 REFUND_EXCEEDS_SOLD
+end
+@enduml

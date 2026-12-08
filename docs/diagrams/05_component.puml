@@ -1,0 +1,32 @@
+@startuml
+!include style.iuml
+title Component diagram
+top to bottom direction
+package "Browser (React PWA)" {
+  [Register UI] as RUI
+  [Back-office UI] as BUI
+  [Cart store] as CS
+  [Outbox and sync] as OB
+  [Service worker] as SW
+  database "IndexedDB" as IDB
+}
+package "API server (Node.js, TypeScript)" {
+  [Routes and validation] as RT
+  [Auth and permissions] as AUTH
+  [Domain services:\norder, payment, session,\nstock, report, audit] as SV
+}
+database "PostgreSQL" as PG
+cloud "MoMo provider\n(later)" as MOMO
+cloud "URA EFRIS\n(later)" as EF
+RUI --> CS
+RUI --> OB
+OB --> IDB
+SW ..> RUI : caches app shell
+OB --> RT : HTTPS JSON
+BUI --> RT : HTTPS JSON
+RT --> AUTH
+RT --> SV
+SV --> PG
+SV ..> MOMO : collection API
+SV ..> EF : fiscalise
+@enduml

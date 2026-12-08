@@ -1,0 +1,27 @@
+@startuml
+!include style.iuml
+title Sequence: sale paid with cash and mobile money
+actor Cashier
+participant "Register (PWA)" as R
+participant "API" as A
+database "PostgreSQL" as DB
+Cashier -> R : tap products
+R -> R : build order locally\n(UUIDs, provisional totals)
+Cashier -> R : Pay: cash + MoMo reference
+R -> A : POST /orders/sync
+activate A
+A -> A : validate input, check role and session
+A -> DB : BEGIN
+A -> DB : upsert order, lines, payments
+A -> A : recompute totals, paid and change
+alt payments equal total
+  A -> DB : status = paid, assign receipt_no
+  A -> DB : insert stock movements (recipes)
+else not fully paid
+  A -> DB : keep status = open
+end
+A -> DB : COMMIT
+A --> R : 200 {order, receipt_no, totals}
+deactivate A
+R --> Cashier : show or print receipt, open drawer
+@enduml

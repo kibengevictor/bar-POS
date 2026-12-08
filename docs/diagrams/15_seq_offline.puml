@@ -1,0 +1,23 @@
+@startuml
+!include style.iuml
+title Sequence: selling offline and syncing later
+actor Cashier
+participant "Register (PWA)" as R
+database "IndexedDB" as L
+participant "API" as A
+Cashier -> R : take payment (network down)
+R -> L : save order and payments, add to outbox
+R --> Cashier : local receipt L-REG1-0007
+== network returns ==
+R -> L : read queued orders
+R -> A : POST /orders/sync [queued orders]
+A -> A : idempotency check by UUID
+alt accepted
+  A --> R : stored orders with official receipt numbers
+  R -> L : mark synced, map receipt numbers
+else rejected (for example session force-closed)
+  A --> R : per-order error
+  R -> L : move to sync problems list
+  R --> Cashier : show warning for manager
+end
+@enduml

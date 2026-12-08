@@ -1,0 +1,14 @@
+@startuml
+!include style.iuml
+title State machine: Session
+[*] --> Open : open register\n[no open session on this register,\nopening cash entered]
+Open --> Closing : start closing\n[no orders in state open]
+Closing --> Closed : cash counted and confirmed
+Closing --> Open : cancel closing\n[manager only]
+Closed --> [*]
+note right of Closed
+  A closed session never reopens.
+  Corrections are new records
+  in the next session.
+end note
+@enduml

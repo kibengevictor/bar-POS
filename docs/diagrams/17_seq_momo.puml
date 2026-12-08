@@ -1,0 +1,20 @@
+@startuml
+!include style.iuml
+title Sequence: automatic mobile money collection (later)
+actor Cashier
+participant "Register (PWA)" as R
+participant "API" as A
+participant "MoMo provider" as P
+actor Customer
+Cashier -> R : choose MoMo, enter customer phone
+R -> A : POST payment (amount, phone)
+A -> A : store payment as pending
+A -> P : request to pay (amount, phone, reference)
+P -> Customer : prompt on phone
+Customer -> P : approve with PIN
+P -> A : callback (status, provider reference)
+A -> A : verify callback, idempotent on provider reference
+A -> A : payment confirmed, order paid if total matched
+A --> R : update (poll or push)
+R --> Cashier : show Paid
+@enduml
