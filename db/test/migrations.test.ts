@@ -1,0 +1,128 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkMigrations, listMigrations, runMigrations } from '../src/migrations.js';
+import { createTempDatabase } from './database.js';
+
+const database = await createTempDatabase();
+const suite = database === null ? describe.skip : describe;
+
+suite('migration runner', () => {
+  let pool: Pool;
+
+  beforeAll(async () => {
+    const url = database!.url;
+    await runMigrations(url);
+    pool = new Pool({ connectionString: url });
+  });
+
+  afterAll(async () => {
+    if (pool !== undefined) {
+      await pool.end();
+    }
+    await database!.drop();
+  });
+
+  it('discovers the versioned SQL files', async () => {
+    const files = await listMigrations();
+    expect(files.map((file) => file.name)).toContain('001_init.sql');
+    expect(files.every((file) => /^[a-f0-9]{64}$/.test(file.checksum))).toBe(true);
+  });
+
+  it('applies 001_init.sql and creates the core tables', async () => {
+    const expected = [
+      'audit_log',
+      'businesses',
+      'cash_movements',
+      'categories',
+      'counters',
+      'order_lines',
+      'orders',
+      'payment_methods',
+      'payments',
+      'products',
+      'recipe_items',
+      'registers',
+      'schema_migrations',
+      'sessions',
+      'stock_items',
+      'stock_movements',
+      'tables',
+      'users',
+    ];
+    const result = await pool.query<{ table_name: string }>(
+      `SELECT table_name
+         FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+      [expected],
+    );
+    expect(new Set(result.rows.map((row) => row.table_name))).toEqual(new Set(expected));
+  });
+
+  it('blocks updates and deletes on append-only tables', async () => {
+    const business = await pool.query<{ id: string }>(
+      `INSERT INTO businesses (name) VALUES ('Test Bar') RETURNING id`,
+    );
+    const businessId = business.rows[0]?.id;
+    expect(businessId).toBeTypeOf('string');
+
+    const audit = await pool.query<{ id: string }>(
+      `INSERT INTO audit_log (business_id, action, entity_type)
+       VALUES ($1, 'test.append_only', 'test') RETURNING id`,
+      [businessId],
+    );
+    const auditId = audit.rows[0]?.id;
+
+    await expect(
+      pool.query(`UPDATE audit_log SET action = 'changed' WHERE id = $1`, [auditId]),
+    ).rejects.toThrow(/append-only/);
+    await expect(pool.query(`DELETE FROM audit_log WHERE id = $1`, [auditId])).rejects.toThrow(
+      /append-only/,
+    );
+  });
+
+  it('is idempotent when run again', async () => {
+    const status = await runMigrations(database!.url);
+    expect(status.current).toBe(true);
+    expect(status.applied).toContain('001_init.sql');
+
+    const count = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM schema_migrations`,
+    );
+    expect(count.rows[0]?.count).toBe('1');
+  });
+
+  it('reports current migration state through checkMigrations', async () => {
+    const status = await checkMigrations(pool);
+    expect(status).toMatchObject({
+      current: true,
+      pending: [],
+      missing: [],
+      mismatched: [],
+    });
+  });
+
+  it('detects a checksum mismatch when committed history changes', async () => {
+    const original = await pool.query<{ checksum: string }>(
+      `SELECT checksum FROM schema_migrations WHERE name = '001_init.sql'`,
+    );
+    const checksum = original.rows[0]?.checksum;
+    expect(checksum).toBeTypeOf('string');
+
+    try {
+      await pool.query(
+        `UPDATE schema_migrations SET checksum = 'corrupted' WHERE name = '001_init.sql'`,
+      );
+      const status = await checkMigrations(pool);
+      expect(status.current).toBe(false);
+      expect(status.mismatched).toContain('001_init.sql');
+
+      await expect(runMigrations(database!.url)).rejects.toThrow(/checksum mismatch/i);
+    } finally {
+      await pool.query(`UPDATE schema_migrations SET checksum = $1 WHERE name = '001_init.sql'`, [
+        checksum,
+      ]);
+    }
+
+    expect((await checkMigrations(pool)).current).toBe(true);
+  });
+});

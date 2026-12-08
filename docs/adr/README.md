@@ -1,0 +1,24 @@
+# Architecture decision records
+
+One short record per decision. Each record states its status, the context, the decision and the
+consequences. Requirement and rule ids refer to `Bar_POS_Project_Documentation_v0.2.docx`.
+
+Status values: **proposed**, **accepted**, **superseded**.
+
+| ADR | Decision                                              | Status   |
+| --- | ----------------------------------------------------- | -------- |
+| 001 | TypeScript everywhere, strict mode                    | Accepted |
+| 002 | PostgreSQL as the only database                       | Accepted |
+| 003 | Money as integer UGX                                  | Accepted |
+| 004 | Client-generated UUIDs for orders, lines and payments | Accepted |
+| 005 | Measures as separate products with recipes            | Accepted |
+| 006 | No hard deletes on financial and stock data           | Accepted |
+| 007 | Browser print first, print agent second               | Accepted |
+| 008 | Manual mobile money first, provider API later         | Accepted |
+| 009 | API framework: Fastify                                | Accepted |
+| 010 | Database access layer: Kysely                         | Accepted |
+| 011 | Hosting for the pilot: cloud server                   | Accepted |
+| 012 | Checksummed SQL migrations with an advisory lock      | Accepted |
+
+Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
+record that names the old one.

@@ -1,0 +1,65 @@
+export const ERROR_CODES = [
+  'VALIDATION_FAILED',
+  'UNAUTHENTICATED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'VERSION_CONFLICT',
+  'SESSION_CLOSED',
+  'SESSION_ALREADY_OPEN',
+  'OPEN_ORDERS_EXIST',
+  'DUPLICATE_REFERENCE',
+  'ORDER_NOT_FULLY_PAID',
+  'REFUND_EXCEEDS_SOLD',
+  'DISCOUNT_LIMIT_EXCEEDED',
+  'CASH_METHOD_REQUIRED',
+  'INTERNAL',
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
+  VALIDATION_FAILED: 400,
+  UNAUTHENTICATED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  VERSION_CONFLICT: 409,
+  SESSION_CLOSED: 409,
+  SESSION_ALREADY_OPEN: 409,
+  OPEN_ORDERS_EXIST: 409,
+  DUPLICATE_REFERENCE: 409,
+  ORDER_NOT_FULLY_PAID: 422,
+  REFUND_EXCEEDS_SOLD: 422,
+  DISCOUNT_LIMIT_EXCEEDED: 422,
+  CASH_METHOD_REQUIRED: 422,
+  INTERNAL: 500,
+};
+
+export const DEFAULT_ERROR_MESSAGE: Readonly<Record<ErrorCode, string>> = {
+  VALIDATION_FAILED: 'The request did not match the expected shape.',
+  UNAUTHENTICATED: 'Sign in to continue.',
+  FORBIDDEN: 'You do not have permission to do this.',
+  NOT_FOUND: 'The requested record was not found.',
+  VERSION_CONFLICT: 'This record changed on another device. Reload and try again.',
+  SESSION_CLOSED: 'This session is not open.',
+  SESSION_ALREADY_OPEN: 'This register already has an open session.',
+  OPEN_ORDERS_EXIST: 'Close or cancel every open order before closing the session.',
+  DUPLICATE_REFERENCE: 'This payment reference has already been used.',
+  ORDER_NOT_FULLY_PAID: 'The payments do not equal the order total.',
+  REFUND_EXCEEDS_SOLD: 'The refund is larger than the quantity still refundable.',
+  DISCOUNT_LIMIT_EXCEEDED: 'The discount is above your limit.',
+  CASH_METHOD_REQUIRED: 'A cash payment method is required for this operation.',
+  INTERNAL: 'Something went wrong. Quote the request id to support.',
+};
+
+export interface ApiErrorBody {
+  error: {
+    code: ErrorCode;
+    message: string;
+    details?: unknown;
+    request_id?: string;
+  };
+}
+
+export function isErrorCode(value: string): value is ErrorCode {
+  return (ERROR_CODES as readonly string[]).includes(value);
+}
