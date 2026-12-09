@@ -21,6 +21,19 @@ All notable changes to this project are recorded here. The format follows
 - Server-side permission middleware with owner/manager/cashier inheritance, plus owner-only user
   create, list, read and update endpoints (deactivation instead of deletion).
 - Shared auth/user Zod schemas, auth error codes, role-matrix tests and real-PostgreSQL auth tests.
+- `004_catalog_version.sql`: a per-business `catalog_versions` row, `catalog_version` on categories,
+  products, payment methods and tables, version-bump triggers, catalogue delete guards, a single-cash-method
+  constraint and the cash-requires-no-reference check.
+- Versioned catalogue API: `GET /api/v1/catalog?since=<version>` plus create/update endpoints for
+  categories, products, payment methods and tables, with manager/owner `catalog:manage`.
+- CSV product import at `POST /api/v1/products/import` with strict whole-UGX parsing, case-insensitive
+  category matching, row-level errors and manager/owner `catalog:import`.
+- Shared catalogue Zod schemas, response types, error codes and catalogue API tests covering
+  permissions, deltas, tenant isolation, archiving, duplicate barcodes, payment-method rules and
+  CSV imports.
+- `apps/web`: a Vite + React + TanStack Query back office for signing in and managing categories,
+  products, CSV imports, payment methods and tables, with manager/owner editing and cashier read-only
+  access.
 
 ### Changed
 
@@ -29,6 +42,9 @@ All notable changes to this project are recorded here. The format follows
 - README, ADR index and documentation cover the M1 schema rules and demo credentials, with new
   ADR-013 (tenant composite keys) and ADR-014 (demo seed).
 - Added ADR-015 (opaque revocable sessions, Argon2id and PIN lockout).
+- `pnpm dev` now starts both the API and the Vite back office; the web app proxies `/api` to the API.
+- Added ADR-016 (versioned catalogue delta sync) and ADR-017 (CSV import semantics).
+- README now documents the M3 catalogue routes, CSV columns, back-office URL and versioning rules.
 
 ## [0.1.0] - 2026-12-08
 

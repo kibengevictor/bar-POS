@@ -54,6 +54,12 @@ export interface AuthSessionTable {
   revoked_at: NullableTimestamp;
 }
 
+export interface CatalogVersionTable {
+  business_id: string;
+  version: Generated<number>;
+  updated_at: Timestamp;
+}
+
 export interface RegisterTable {
   id: Generated<string>;
   business_id: string;
@@ -68,6 +74,7 @@ export interface TableTable {
   floor_name: string | null;
   sort_order: Generated<number>;
   active: Generated<boolean>;
+  catalog_version: Generated<number>;
 }
 
 export interface PaymentMethodTable {
@@ -79,6 +86,7 @@ export interface PaymentMethodTable {
   requires_reference: Generated<boolean>;
   sort_order: Generated<number>;
   active: Generated<boolean>;
+  catalog_version: Generated<number>;
 }
 
 export interface RegisterPaymentMethodTable {
@@ -97,6 +105,7 @@ export interface CategoryTable {
   color: string | null;
   image_url: string | null;
   active: Generated<boolean>;
+  catalog_version: Generated<number>;
 }
 
 export interface ProductTable {
@@ -115,6 +124,7 @@ export interface ProductTable {
   active: Generated<boolean>;
   created_at: Timestamp;
   updated_at: Timestamp;
+  catalog_version: Generated<number>;
 }
 
 export interface StockItemTable {
@@ -265,6 +275,7 @@ export interface Database {
   businesses: BusinessTable;
   users: UserTable;
   auth_sessions: AuthSessionTable;
+  catalog_versions: CatalogVersionTable;
   registers: RegisterTable;
   tables: TableTable;
   payment_methods: PaymentMethodTable;

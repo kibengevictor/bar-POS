@@ -25,7 +25,12 @@ suite('migration runner', () => {
   it('discovers the versioned SQL files', async () => {
     const files = await listMigrations();
     expect(files.map((file) => file.name)).toEqual(
-      expect.arrayContaining(['001_init.sql', '002_schema_hardening.sql', '003_auth_sessions.sql']),
+      expect.arrayContaining([
+        '001_init.sql',
+        '002_schema_hardening.sql',
+        '003_auth_sessions.sql',
+        '004_catalog_version.sql',
+      ]),
     );
     expect(files.every((file) => /^[a-f0-9]{64}$/.test(file.checksum))).toBe(true);
   });
@@ -36,6 +41,7 @@ suite('migration runner', () => {
       'auth_sessions',
       'businesses',
       'cash_movements',
+      'catalog_versions',
       'categories',
       'counters',
       'order_lines',
@@ -82,6 +88,45 @@ suite('migration runner', () => {
     await expect(pool.query(`DELETE FROM audit_log WHERE id = $1`, [auditId])).rejects.toThrow(
       /append-only/,
     );
+  });
+
+  it('increments catalogue versions and exposes them on changed rows', async () => {
+    const business = await pool.query<{ id: string }>(
+      `INSERT INTO businesses (name) VALUES ('Catalogue Version Test') RETURNING id`,
+    );
+    const businessId = business.rows[0]?.id;
+    expect(businessId).toBeTypeOf('string');
+
+    const initial = await pool.query<{ version: string }>(
+      `SELECT version::text FROM catalog_versions WHERE business_id = $1`,
+      [businessId],
+    );
+    expect(initial.rows[0]?.version).toBe('1');
+
+    const category = await pool.query<{ id: string; catalog_version: string }>(
+      `INSERT INTO categories (business_id, name)
+       VALUES ($1, 'Beers')
+       RETURNING id, catalog_version::text`,
+      [businessId],
+    );
+    expect(category.rows[0]?.catalog_version).toBe('2');
+
+    const updated = await pool.query<{ catalog_version: string }>(
+      `UPDATE categories SET name = 'Beers and Ciders' WHERE id = $1
+       RETURNING catalog_version::text`,
+      [category.rows[0]?.id],
+    );
+    expect(updated.rows[0]?.catalog_version).toBe('3');
+
+    const current = await pool.query<{ version: string }>(
+      `SELECT version::text FROM catalog_versions WHERE business_id = $1`,
+      [businessId],
+    );
+    expect(current.rows[0]?.version).toBe('3');
+
+    await expect(
+      pool.query(`DELETE FROM categories WHERE id = $1`, [category.rows[0]?.id]),
+    ).rejects.toThrow(/permanent/);
   });
 
   it('blocks user deletes so history stays attributable', async () => {

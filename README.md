@@ -3,12 +3,13 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M2 — authentication and users.** The API skeleton, migration runner, database
+**Current status: M3 — catalogue and back office.** The API skeleton, migration runner, database
 container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
-data. Username/password login, PIN login with lockout, revocable bearer sessions, the role matrix
-and owner-only user management are in place. The register, catalogue and back office arrive in
-later milestones (see the project documentation).
+data. Authentication, revocable sessions, the role matrix and owner-only user management are
+complete. Managers can now set up the menu in a Vite/React back office: categories, products,
+CSV product imports, payment methods and tables, all served by a versioned catalogue API. The
+register and selling flow arrive in later milestones (see the project documentation).
 
 ## Requirements
 
@@ -26,9 +27,10 @@ pnpm install
 SEED_DEMO=1 pnpm dev
 ```
 
-`pnpm dev` starts PostgreSQL, waits for it, builds the shared packages, applies migrations and
-starts the API with hot reload. `SEED_DEMO=1` additionally loads the demo data (safe to re-run).
-Run `pnpm dev` without it for an empty database.
+`pnpm dev` starts PostgreSQL, waits for it, builds the shared packages, applies migrations, then
+starts the API (`:3000`) and the Vite back office (`:5173`) with hot reload. The web app proxies
+`/api` to the API. `SEED_DEMO=1` additionally loads the demo data (safe to re-run). Run `pnpm dev`
+without it for an empty database.
 
 The demo seed is for local development only. It is refused when `NODE_ENV=production` unless
 `ALLOW_DEMO_SEED=1` is set explicitly. Demo users are `owner`, `manager` and `cashier`; all use
@@ -36,9 +38,11 @@ password `barpos-dev-password` and PIN `1234`. Replace them before any real use.
 
 | URL                                       | Purpose                                |
 | ----------------------------------------- | -------------------------------------- |
+| `http://localhost:5173`                   | Back office (categories, products...)  |
 | `http://localhost:3000/health`            | Process is up                          |
 | `http://localhost:3000/ready`             | Database reachable, migrations current |
 | `http://localhost:3000/api/v1/auth/login` | Password login                         |
+| `http://localhost:3000/api/v1/catalog`    | Versioned catalogue for the client     |
 | `http://localhost:3000/api/v1/me`         | Current user with a bearer token       |
 
 Authentication uses `POST /api/v1/auth/login` or `POST /api/v1/auth/pin-login`. Send the returned
@@ -53,11 +57,46 @@ If PostgreSQL is already running somewhere else:
 SKIP_DOCKER=1 DATABASE_URL=postgresql://barpos:barpos_dev@localhost:5432/barpos pnpm dev
 ```
 
+## Catalogue API and back office
+
+Owners and managers can manage the menu; cashiers can read the catalogue. All catalogue routes use
+the `/api/v1` base path and the normal bearer token.
+
+| Route                          | Purpose                                 |
+| ------------------------------ | --------------------------------------- |
+| `GET /catalog?since=<version>` | Full catalogue at `since=0`, or a delta |
+| `POST /categories`             | Create a category                       |
+| `PATCH /categories/:id`        | Rename, re-parent, re-colour or archive |
+| `POST /products`               | Create a product                        |
+| `PATCH /products/:id`          | Change price, category, tax or archive  |
+| `POST /products/import`        | Import products from CSV                |
+| `POST /payment-methods`        | Create a payment method                 |
+| `PATCH /payment-methods/:id`   | Edit or archive a payment method        |
+| `POST /tables`                 | Create a table                          |
+| `PATCH /tables/:id`            | Edit or archive a table                 |
+
+Every catalogue row carries a `catalog_version`. A write bumps the business version in one
+transaction, so a client can send the version it last stored and receive only rows that changed.
+The back office asks for `since=0` and replaces its cache. Settings are always returned because
+they are not versioned in M3. Archived rows remain in the catalogue with `active: false`; clients
+filter them for the till. Categories cannot be archived while they still have active products.
+
+The CSV import accepts `text/csv` (or JSON `{ "csv": "..." }`) with a `name`, `category` and
+`price` header; `tax_rate_bp`, `barcode`, `family`, `track_stock`, `color`, `image_url`,
+`sort_order` and `active` are optional. Categories are matched by name, prices are whole UGX, and
+bad rows are reported by row number without rolling back successful rows. A single import is
+limited to 5000 rows.
+
+```csv
+name,category,price,tax_rate_bp,barcode,family,track_stock,color,image_url,sort_order,active
+Mojito,Cocktails,10000,1800,,,false,#b33a5b,,7,true
+```
+
 ## Scripts
 
 | Command             | What it does                                                      |
 | ------------------- | ----------------------------------------------------------------- |
-| `pnpm dev`          | Start database, migrate, run the API in watch mode                |
+| `pnpm dev`          | Start database, migrate, run API and back office in watch mode    |
 | `pnpm build`        | Build every workspace package                                     |
 | `pnpm start`        | Run the compiled API                                              |
 | `pnpm lint`         | ESLint (flat config, no `any`, no float money APIs)               |
@@ -80,10 +119,15 @@ apps/
   api/                 Fastify server
     src/auth/          hashing, tokens, permissions and auth service
     src/users/         owner-only staff management
+    src/catalog/       catalogue service, CSV parser and importer
     src/routes/        parse, validate, check role, call a service
     src/plugins/       request id, error handler, auth middleware
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
+  web/                 Vite + React back office
+    src/screens/       categories, products, payment methods, tables
+    src/api.ts         fetch client with the shared error envelope
+    src/auth.tsx       bearer session and current user
 packages/
   shared/              money helpers, error codes, Zod schemas
 db/
@@ -110,6 +154,10 @@ confirmed payment reference per business, and delete guards for financial rows.
 `003_auth_sessions.sql` adds revocable server-side sessions, persists PIN failure counts and lockout
 windows, and blocks deletes of user rows so history remains attributable.
 
+`004_catalog_version.sql` adds the per-business catalogue version, stamps every category, product,
+payment method and table row with the version at which it changed, and adds the single-cash-method
+constraint. Catalogue rows cannot be deleted. New businesses get a version row automatically.
+
 ## Ground rules already enforced
 
 - Money is an integer number of UGX. `packages/shared/src/money.ts` uses `BigInt` for intermediate
@@ -121,6 +169,11 @@ windows, and blocks deletes of user rows so history remains attributable.
 - Passwords and PINs are hashed with Argon2id; only an HMAC of each opaque bearer token is stored.
 - Every protected route resolves the bearer session and checks the server-side permission matrix;
   user management is owner-only. PIN login locks for 15 minutes after `PIN_MAX_ATTEMPTS` failures.
+- Catalogue writes bump a monotonic per-business version, so offline clients sync deltas without
+  relying on wall-clock timestamps.
+- Products and categories are archived instead of deleted; a category with active products cannot
+  be archived, and duplicate barcodes are rejected per business.
+- CSV imports validate every row, match categories by name and never parse money as a float.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.
 - Every request gets an `x-request-id` header and a Pino JSON log line.
 - The server never returns stack traces or internal messages.

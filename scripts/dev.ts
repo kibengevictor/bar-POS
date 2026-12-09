@@ -72,22 +72,42 @@ async function main(): Promise<void> {
     run('pnpm', ['db:seed']);
   }
 
-  console.log('Starting the API...');
-  const api = spawn('pnpm', ['--filter', '@barpos/api', 'dev'], {
-    stdio: 'inherit',
-    env: process.env,
-    cwd: process.cwd(),
-  });
+  console.log('Starting the API and back office...');
+  const children = [
+    spawn('pnpm', ['--filter', '@barpos/api', 'dev'], {
+      stdio: 'inherit',
+      env: process.env,
+      cwd: process.cwd(),
+    }),
+    spawn('pnpm', ['--filter', '@barpos/web', 'dev'], {
+      stdio: 'inherit',
+      env: process.env,
+      cwd: process.cwd(),
+    }),
+  ];
 
-  const forward = (signal: NodeJS.Signals): void => {
-    api.kill(signal);
+  let stopping = false;
+  const stop = (signal: NodeJS.Signals): void => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    for (const child of children) {
+      child.kill(signal);
+    }
   };
-  process.once('SIGINT', () => forward('SIGINT'));
-  process.once('SIGTERM', () => forward('SIGTERM'));
 
-  api.on('exit', (code) => {
-    process.exitCode = code ?? 0;
-  });
+  process.once('SIGINT', () => stop('SIGINT'));
+  process.once('SIGTERM', () => stop('SIGTERM'));
+
+  for (const child of children) {
+    child.on('exit', (code) => {
+      if (!stopping) {
+        process.exitCode = code ?? 0;
+        stop('SIGTERM');
+      }
+    });
+  }
 }
 
 main().catch((error: unknown) => {
