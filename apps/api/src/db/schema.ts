@@ -39,6 +39,19 @@ export interface UserTable {
   active: Generated<boolean>;
   created_at: Timestamp;
   last_login_at: NullableTimestamp;
+  failed_pin_attempts: Generated<number>;
+  pin_locked_until: NullableTimestamp;
+}
+
+export interface AuthSessionTable {
+  id: Generated<string>;
+  business_id: string;
+  user_id: string;
+  token_hash: string;
+  device: string | null;
+  created_at: Timestamp;
+  expires_at: Date;
+  revoked_at: NullableTimestamp;
 }
 
 export interface RegisterTable {
@@ -251,6 +264,7 @@ export interface SchemaMigrationTable {
 export interface Database {
   businesses: BusinessTable;
   users: UserTable;
+  auth_sessions: AuthSessionTable;
   registers: RegisterTable;
   tables: TableTable;
   payment_methods: PaymentMethodTable;

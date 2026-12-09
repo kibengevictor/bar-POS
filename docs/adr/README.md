@@ -21,6 +21,7 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 012 | Checksummed SQL migrations with an advisory lock      | Accepted |
 | 013 | Tenant isolation with composite foreign keys          | Accepted |
 | 014 | Guarded, idempotent demo seed                         | Accepted |
+| 015 | Opaque revocable sessions, Argon2id and PIN lockout   | Accepted |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

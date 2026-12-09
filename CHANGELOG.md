@@ -14,12 +14,21 @@ All notable changes to this project are recorded here. The format follows
 - Guarded, idempotent demo seed covering the demo business, users, payment methods, register,
   tables, categories, products, stock items, recipes and opening stock.
 - `pnpm db:seed`, `SEED_DEMO=1` support in `pnpm dev`, and constraint/seed tests.
+- `003_auth_sessions.sql`: revocable opaque bearer sessions, persisted PIN failure counts and
+  lockout windows, and a delete guard on users.
+- Argon2id password/PIN hashing, username/password and PIN login, lockout after
+  `PIN_MAX_ATTEMPTS`, token expiry and logout revocation.
+- Server-side permission middleware with owner/manager/cashier inheritance, plus owner-only user
+  create, list, read and update endpoints (deactivation instead of deletion).
+- Shared auth/user Zod schemas, auth error codes, role-matrix tests and real-PostgreSQL auth tests.
 
 ### Changed
 
+- API routes now use the `/api/v1` base path for auth, current-user and user management.
 - CI now verifies migration status and loads the demo seed.
 - README, ADR index and documentation cover the M1 schema rules and demo credentials, with new
   ADR-013 (tenant composite keys) and ADR-014 (demo seed).
+- Added ADR-015 (opaque revocable sessions, Argon2id and PIN lockout).
 
 ## [0.1.0] - 2026-12-08
 

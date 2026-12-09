@@ -13,6 +13,9 @@ export function createLogger(config: Config): Logger {
       paths: [
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.body.password',
+        'req.body.pin',
+        'req.body.token',
         'password',
         'pin',
         'token',

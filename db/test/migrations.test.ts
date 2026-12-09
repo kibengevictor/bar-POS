@@ -25,7 +25,7 @@ suite('migration runner', () => {
   it('discovers the versioned SQL files', async () => {
     const files = await listMigrations();
     expect(files.map((file) => file.name)).toEqual(
-      expect.arrayContaining(['001_init.sql', '002_schema_hardening.sql']),
+      expect.arrayContaining(['001_init.sql', '002_schema_hardening.sql', '003_auth_sessions.sql']),
     );
     expect(files.every((file) => /^[a-f0-9]{64}$/.test(file.checksum))).toBe(true);
   });
@@ -33,6 +33,7 @@ suite('migration runner', () => {
   it('applies 001_init.sql and creates the core tables', async () => {
     const expected = [
       'audit_log',
+      'auth_sessions',
       'businesses',
       'cash_movements',
       'categories',
@@ -80,6 +81,24 @@ suite('migration runner', () => {
     ).rejects.toThrow(/append-only/);
     await expect(pool.query(`DELETE FROM audit_log WHERE id = $1`, [auditId])).rejects.toThrow(
       /append-only/,
+    );
+  });
+
+  it('blocks user deletes so history stays attributable', async () => {
+    const business = await pool.query<{ id: string }>(
+      `INSERT INTO businesses (name) VALUES ('User Delete Test') RETURNING id`,
+    );
+    const businessId = business.rows[0]?.id;
+    const user = await pool.query<{ id: string }>(
+      `INSERT INTO users (business_id, name, username, password_hash, role)
+       VALUES ($1, 'Permanent User', 'permanent-user', 'x', 'cashier')
+       RETURNING id`,
+      [businessId],
+    );
+    const userId = user.rows[0]?.id;
+
+    await expect(pool.query(`DELETE FROM users WHERE id = $1`, [userId])).rejects.toThrow(
+      /permanent/,
     );
   });
 

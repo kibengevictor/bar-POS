@@ -4,9 +4,12 @@ import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import type { Config } from './config.js';
 import type { DbContext } from './db/index.js';
+import { registerAuth } from './plugins/auth.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { registerRequestId } from './plugins/request-id.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerUserRoutes } from './routes/users.js';
 
 export interface AppDependencies {
   config: Config;
@@ -31,7 +34,17 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   registerRequestId(app);
   registerErrorHandler(app);
+  registerAuth(app);
   registerHealthRoutes(app, deps.db);
+
+  const authDeps = { config: deps.config, db: deps.db.db };
+  await app.register(
+    async (api) => {
+      registerAuthRoutes(api, authDeps);
+      registerUserRoutes(api, authDeps);
+    },
+    { prefix: '/api/v1' },
+  );
 
   return app;
 }
