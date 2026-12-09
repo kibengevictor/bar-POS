@@ -21,7 +21,8 @@
     "test:unit": "pnpm --filter @barpos/shared test",
     "test:db": "pnpm --filter @barpos/db test",
     "db:migrate": "pnpm --filter @barpos/db migrate",
-    "db:check": "pnpm --filter @barpos/db check"
+    "db:check": "pnpm --filter @barpos/db check",
+    "db:seed": "pnpm --filter @barpos/db seed"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

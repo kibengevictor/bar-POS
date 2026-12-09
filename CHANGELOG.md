@@ -5,6 +5,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `002_schema_hardening.sql`: `business_id` on `order_lines` and `recipe_items`, composite
+  tenant-aware foreign keys, `register_payment_methods`, state/value checks, unique confirmed
+  payment references per business, and delete guards for financial rows.
+- Typed Kysely `Database` schema for every current table, with safe `int8` parsing for money.
+- Guarded, idempotent demo seed covering the demo business, users, payment methods, register,
+  tables, categories, products, stock items, recipes and opening stock.
+- `pnpm db:seed`, `SEED_DEMO=1` support in `pnpm dev`, and constraint/seed tests.
+
+### Changed
+
+- CI now verifies migration status and loads the demo seed.
+- README, ADR index and documentation cover the M1 schema rules and demo credentials, with new
+  ADR-013 (tenant composite keys) and ADR-014 (demo seed).
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

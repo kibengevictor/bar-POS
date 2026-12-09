@@ -19,6 +19,8 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 010 | Database access layer: Kysely                         | Accepted |
 | 011 | Hosting for the pilot: cloud server                   | Accepted |
 | 012 | Checksummed SQL migrations with an advisory lock      | Accepted |
+| 013 | Tenant isolation with composite foreign keys          | Accepted |
+| 014 | Guarded, idempotent demo seed                         | Accepted |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

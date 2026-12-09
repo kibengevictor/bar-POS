@@ -1,10 +1,21 @@
 import { Kysely, PostgresDialect } from 'kysely';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import type { Config } from '../config.js';
+import type { Database } from './schema.js';
 
-// M1 replaces this with the typed table definitions. Raw SQL is used for the
-// readiness check, so an empty map is enough at this stage.
-export type Database = Record<string, never>;
+export type { Database } from './schema.js';
+
+const INT8_OID = 20;
+
+function parseSafeInt8(value: string): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new RangeError(`Database int8 value is outside the safe integer range: ${value}`);
+  }
+  return parsed;
+}
+
+types.setTypeParser(INT8_OID, parseSafeInt8);
 
 export interface DbContext {
   db: Kysely<Database>;

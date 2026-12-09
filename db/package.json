@@ -13,14 +13,16 @@
   },
   "files": [
     "dist",
-    "migrations"
+    "migrations",
+    "seed"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/migrate-cli.ts",
     "check": "tsx src/check-cli.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed": "tsx src/seed-cli.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

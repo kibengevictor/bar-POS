@@ -24,7 +24,9 @@ suite('migration runner', () => {
 
   it('discovers the versioned SQL files', async () => {
     const files = await listMigrations();
-    expect(files.map((file) => file.name)).toContain('001_init.sql');
+    expect(files.map((file) => file.name)).toEqual(
+      expect.arrayContaining(['001_init.sql', '002_schema_hardening.sql']),
+    );
     expect(files.every((file) => /^[a-f0-9]{64}$/.test(file.checksum))).toBe(true);
   });
 
@@ -41,6 +43,7 @@ suite('migration runner', () => {
       'payments',
       'products',
       'recipe_items',
+      'register_payment_methods',
       'registers',
       'schema_migrations',
       'sessions',
@@ -88,7 +91,8 @@ suite('migration runner', () => {
     const count = await pool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM schema_migrations`,
     );
-    expect(count.rows[0]?.count).toBe('1');
+    const files = await listMigrations();
+    expect(count.rows[0]?.count).toBe(String(files.length));
   });
 
   it('reports current migration state through checkMigrations', async () => {

@@ -67,6 +67,11 @@ async function main(): Promise<void> {
   console.log('Applying migrations...');
   run('pnpm', ['db:migrate']);
 
+  if (process.env.SEED_DEMO === '1') {
+    console.log('Loading demo seed data...');
+    run('pnpm', ['db:seed']);
+  }
+
   console.log('Starting the API...');
   const api = spawn('pnpm', ['--filter', '@barpos/api', 'dev'], {
     stdio: 'inherit',

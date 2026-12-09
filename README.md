@@ -3,9 +3,11 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M0 — foundations.** The API skeleton, migration runner, database container,
-shared money package, linting, tests and CI are in place. The register, catalogue and back office
-arrive in later milestones (see the project documentation).
+**Current status: M1 — schema and demo seed.** The API skeleton, migration runner, database
+container, shared money package, linting, tests and CI are in place. The database now enforces
+tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
+data. The register, catalogue and back office arrive in later milestones (see the project
+documentation).
 
 ## Requirements
 
@@ -20,11 +22,16 @@ corepack enable
 cp .env.example .env
 # replace SESSION_SECRET in .env with a long random value
 pnpm install
-pnpm dev
+SEED_DEMO=1 pnpm dev
 ```
 
 `pnpm dev` starts PostgreSQL, waits for it, builds the shared packages, applies migrations and
-starts the API with hot reload.
+starts the API with hot reload. `SEED_DEMO=1` additionally loads the demo data (safe to re-run).
+Run `pnpm dev` without it for an empty database.
+
+The demo seed is for local development only. It is refused when `NODE_ENV=production` unless
+`ALLOW_DEMO_SEED=1` is set explicitly. Demo users are `owner`, `manager` and `cashier`; all use
+password `barpos-dev-password` and PIN `1234`. Replace them before any real use.
 
 | URL                            | Purpose                                |
 | ------------------------------ | -------------------------------------- |
@@ -51,6 +58,7 @@ SKIP_DOCKER=1 DATABASE_URL=postgresql://barpos:barpos_dev@localhost:5432/barpos 
 | `pnpm test`         | Unit, property and real-PostgreSQL tests                          |
 | `pnpm db:migrate`   | Apply pending migrations                                          |
 | `pnpm db:check`     | Verify applied migrations and checksums; exits 1 when not current |
+| `pnpm db:seed`      | Load guarded, idempotent demo data into the configured database   |
 
 `DATABASE_URL` is required for `pnpm db:migrate`, `pnpm db:check`, the database tests and `/ready`.
 The database tests create and drop throwaway databases, so they need a role with `CREATEDB`
@@ -69,8 +77,9 @@ packages/
   shared/              money helpers, error codes, Zod schemas (later)
 db/
   migrations/          versioned, checksummed SQL
-  src/                 migration runner
-  test/                migration and constraint tests
+  seed/                guarded demo data
+  src/                 migration and seed runners
+  test/                migration, seed and constraint tests
 docs/
   adr/                 architecture decision records
 scripts/dev.ts         one-command developer workflow
@@ -83,10 +92,18 @@ checksum in `schema_migrations`, applies each file in its own transaction, and t
 advisory lock so two runners cannot race. **Never edit an applied migration**; add a new one.
 A checksum mismatch makes `db:migrate` and `/ready` fail until history is restored.
 
+`002_schema_hardening.sql` adds `business_id` to `order_lines` and `recipe_items`, composite
+tenant-aware foreign keys, payment-method enablement per register, state and value checks, a unique
+confirmed payment reference per business, and delete guards for financial rows.
+
 ## Ground rules already enforced
 
 - Money is an integer number of UGX. `packages/shared/src/money.ts` uses `BigInt` for intermediate
   products, rejects fractions and overflow, and applies inclusive tax and discounts.
+- Every tenant table carries `business_id`, and composite foreign keys prevent cross-business
+  references.
+- Paid orders require a receipt, payer and payment time; closed sessions require counted cash.
+- Confirmed payment references are unique per business, and financial rows cannot be deleted.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.
 - Every request gets an `x-request-id` header and a Pino JSON log line.
 - The server never returns stack traces or internal messages.
