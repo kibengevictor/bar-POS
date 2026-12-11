@@ -34,6 +34,15 @@ All notable changes to this project are recorded here. The format follows
 - `apps/web`: a Vite + React + TanStack Query back office for signing in and managing categories,
   products, CSV imports, payment methods and tables, with manager/owner editing and cashier read-only
   access.
+- `005_session_reports.sql`: a JSONB closing report on sessions, open-session enforcement for cash
+  movements, and immutability guards for closed sessions.
+- Session and cash API: register listing, open session with counter-based numbers, current session,
+  close preview, close with stored report, report retrieval and idempotent cash in/out.
+- Shared session/cash Zod schemas and report types, with expected-cash, open-order, tenant,
+  idempotency, concurrency and report tests against real PostgreSQL.
+- A register/cash screen in the back office for opening shifts, recording cash movements, previewing
+  and closing with a counted drawer, and viewing the stored reconciliation report.
+- ADR-018 documenting session cash reconciliation and stored closing reports.
 
 ### Changed
 
@@ -45,6 +54,8 @@ All notable changes to this project are recorded here. The format follows
 - `pnpm dev` now starts both the API and the Vite back office; the web app proxies `/api` to the API.
 - Added ADR-016 (versioned catalogue delta sync) and ADR-017 (CSV import semantics).
 - README now documents the M3 catalogue routes, CSV columns, back-office URL and versioning rules.
+- README now covers the M4 session/cash routes, expected-cash formula, close rules and report
+  behaviour; the back office navigation includes the register and cash screen.
 
 ## [0.1.0] - 2026-12-08
 

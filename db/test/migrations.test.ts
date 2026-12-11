@@ -30,6 +30,7 @@ suite('migration runner', () => {
         '002_schema_hardening.sql',
         '003_auth_sessions.sql',
         '004_catalog_version.sql',
+        '005_session_reports.sql',
       ]),
     );
     expect(files.every((file) => /^[a-f0-9]{64}$/.test(file.checksum))).toBe(true);
@@ -66,6 +67,17 @@ suite('migration runner', () => {
       [expected],
     );
     expect(new Set(result.rows.map((row) => row.table_name))).toEqual(new Set(expected));
+  });
+
+  it('stores closing reports on sessions', async () => {
+    const column = await pool.query<{ data_type: string; is_nullable: string }>(
+      `SELECT data_type, is_nullable
+         FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'sessions'
+          AND column_name = 'closing_report'`,
+    );
+    expect(column.rows[0]).toMatchObject({ data_type: 'jsonb', is_nullable: 'YES' });
   });
 
   it('blocks updates and deletes on append-only tables', async () => {

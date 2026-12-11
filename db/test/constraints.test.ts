@@ -149,10 +149,19 @@ suite('schema constraints', () => {
     await pool.query(
       `UPDATE sessions
           SET status = 'closed', closed_by = $2, closed_at = now(),
-              expected_cash = 0, counted_cash = 0, cash_difference = 0
+              expected_cash = 0, counted_cash = 0, cash_difference = 0,
+              closing_report = '{"version": 1}'::jsonb
         WHERE id = $1`,
       [first, CASHIER],
     );
+    await expect(
+      pool.query(`UPDATE sessions SET closing_report = '{"version": 2}'::jsonb WHERE id = $1`, [
+        first,
+      ]),
+    ).rejects.toThrow(/immutable except for notes/);
+    await expect(
+      pool.query(`UPDATE sessions SET closing_note = 'Handover note' WHERE id = $1`, [first]),
+    ).resolves.toBeDefined();
     await expect(newSession(registerId)).resolves.toBeTypeOf('string');
   });
 

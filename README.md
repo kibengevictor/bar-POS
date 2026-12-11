@@ -3,13 +3,13 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M3 — catalogue and back office.** The API skeleton, migration runner, database
-container, shared money package, linting, tests and CI are in place. The database enforces
-tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
-data. Authentication, revocable sessions, the role matrix and owner-only user management are
-complete. Managers can now set up the menu in a Vite/React back office: categories, products,
-CSV product imports, payment methods and tables, all served by a versioned catalogue API. The
-register and selling flow arrive in later milestones (see the project documentation).
+**Current status: M4 — sessions and cash.** The API skeleton, migration runner, database container,
+shared money package, linting, tests and CI are in place. The database enforces tenant-safe
+relationships, state checks and permanent financial rows, and ships with guarded demo data.
+Authentication, revocable sessions, the role matrix and owner-only user management are complete.
+Managers can set up the menu in a Vite/React back office, and all roles can open a register shift,
+record cash in/out, close against a counted drawer and read the stored closing report. The selling
+flow arrives in later milestones (see the project documentation).
 
 ## Requirements
 
@@ -36,14 +36,15 @@ The demo seed is for local development only. It is refused when `NODE_ENV=produc
 `ALLOW_DEMO_SEED=1` is set explicitly. Demo users are `owner`, `manager` and `cashier`; all use
 password `barpos-dev-password` and PIN `1234`. Replace them before any real use.
 
-| URL                                       | Purpose                                |
-| ----------------------------------------- | -------------------------------------- |
-| `http://localhost:5173`                   | Back office (categories, products...)  |
-| `http://localhost:3000/health`            | Process is up                          |
-| `http://localhost:3000/ready`             | Database reachable, migrations current |
-| `http://localhost:3000/api/v1/auth/login` | Password login                         |
-| `http://localhost:3000/api/v1/catalog`    | Versioned catalogue for the client     |
-| `http://localhost:3000/api/v1/me`         | Current user with a bearer token       |
+| URL                                       | Purpose                                 |
+| ----------------------------------------- | --------------------------------------- |
+| `http://localhost:5173`                   | Back office and register session screen |
+| `http://localhost:3000/health`            | Process is up                           |
+| `http://localhost:3000/ready`             | Database reachable, migrations current  |
+| `http://localhost:3000/api/v1/auth/login` | Password login                          |
+| `http://localhost:3000/api/v1/catalog`    | Versioned catalogue for the client      |
+| `http://localhost:3000/api/v1/registers`  | Registers available for a session       |
+| `http://localhost:3000/api/v1/me`         | Current user with a bearer token        |
 
 Authentication uses `POST /api/v1/auth/login` or `POST /api/v1/auth/pin-login`. Send the returned
 token as `Authorization: Bearer <token>`; `GET /api/v1/me` returns the current user and
@@ -56,6 +57,30 @@ If PostgreSQL is already running somewhere else:
 ```bash
 SKIP_DOCKER=1 DATABASE_URL=postgresql://barpos:barpos_dev@localhost:5432/barpos pnpm dev
 ```
+
+## Sessions and cash
+
+A shift belongs to one register. Opening a session records the cashier, opening time and opening
+cash, and the database allows only one open or closing session per register. The number format is
+`S-000001`, allocated from the business `session` counter inside the same transaction. A client that
+loses the open response can call `GET /sessions/current?register_id=<uuid>`.
+
+| Route                                      | Purpose                                        |
+| ------------------------------------------ | ---------------------------------------------- |
+| `GET /registers`                           | List registers for the signed-in business      |
+| `POST /sessions`                           | Open with `register_id`, `opening_cash`, note  |
+| `GET /sessions/current?register_id=<uuid>` | Current open session for a register, or `null` |
+| `POST /sessions/:id/close-preview`         | Expected cash, cash movements and open orders  |
+| `POST /sessions/:id/close`                 | Counted cash and note; stores the report       |
+| `GET /sessions/:id/report`                 | Stored closing report; cashier own, manager+   |
+| `POST /sessions/:id/cash-movements`        | Cash in or out with a mandatory reason         |
+
+Expected cash is `opening_cash + confirmed cash payments + cash in - cash out`. Only payment
+methods flagged `is_cash` count as cash payments; negative change rows and cash refunds reduce the
+expectation. A session cannot close while any order is still open. The closing report stores the
+order, payment, reference, voided-line and cash reconciliation snapshot, and flags a difference at
+or above `CASH_DIFF_ALERT_UGX` (default 2,000 UGX). Closed sessions are read-only except for notes.
+Cash in/out is idempotent when the client supplies the movement UUID.
 
 ## Catalogue API and back office
 
@@ -120,12 +145,13 @@ apps/
     src/auth/          hashing, tokens, permissions and auth service
     src/users/         owner-only staff management
     src/catalog/       catalogue service, CSV parser and importer
+    src/sessions/      session opening, cash movements, close reports
     src/routes/        parse, validate, check role, call a service
     src/plugins/       request id, error handler, auth middleware
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
-  web/                 Vite + React back office
-    src/screens/       categories, products, payment methods, tables
+  web/                 Vite + React back office and register screen
+    src/screens/       register/cash, categories, products, payment methods, tables
     src/api.ts         fetch client with the shared error envelope
     src/auth.tsx       bearer session and current user
 packages/
@@ -158,6 +184,10 @@ windows, and blocks deletes of user rows so history remains attributable.
 payment method and table row with the version at which it changed, and adds the single-cash-method
 constraint. Catalogue rows cannot be deleted. New businesses get a version row automatically.
 
+`005_session_reports.sql` stores the closing report on each session, requires an open session for
+cash movements, and blocks changes to the financial fields and report of a closed session. Only the
+opening and closing notes remain editable after close.
+
 ## Ground rules already enforced
 
 - Money is an integer number of UGX. `packages/shared/src/money.ts` uses `BigInt` for intermediate
@@ -174,6 +204,8 @@ constraint. Catalogue rows cannot be deleted. New businesses get a version row a
 - Products and categories are archived instead of deleted; a category with active products cannot
   be archived, and duplicate barcodes are rejected per business.
 - CSV imports validate every row, match categories by name and never parse money as a float.
+- Sessions enforce one open shift per register, block close with open orders, and store a closing
+  report containing payments, references, voided lines and the cash reconciliation.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.
 - Every request gets an `x-request-id` header and a Pino JSON log line.
 - The server never returns stack traces or internal messages.

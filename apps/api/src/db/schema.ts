@@ -12,6 +12,7 @@ type NullableTimestamp = ColumnType<
 type Money = number;
 type StockQuantity = ColumnType<string, number | string, number | string>;
 type GeneratedStockQuantity = ColumnType<string, number | string | undefined, number | string>;
+type NullableJson = ColumnType<unknown, unknown | undefined, unknown>;
 
 export interface BusinessTable {
   id: Generated<string>;
@@ -161,6 +162,7 @@ export interface SessionTable {
   cash_difference: Money | null;
   opening_note: string | null;
   closing_note: string | null;
+  closing_report: NullableJson;
 }
 
 export interface OrderTable {

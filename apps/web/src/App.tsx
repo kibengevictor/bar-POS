@@ -7,13 +7,15 @@ import { CategoriesScreen } from './screens/CategoriesScreen';
 import { LoginPage } from './screens/LoginPage';
 import { PaymentMethodsScreen } from './screens/PaymentMethodsScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
+import { RegisterScreen } from './screens/RegisterScreen';
 import { TablesScreen } from './screens/TablesScreen';
 import { ErrorBanner } from './ui';
 
-const SECTIONS = ['products', 'categories', 'payment-methods', 'tables'] as const;
+const SECTIONS = ['register', 'products', 'categories', 'payment-methods', 'tables'] as const;
 type Section = (typeof SECTIONS)[number];
 
 const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string }> = [
+  { id: 'register', label: 'Register and cash' },
   { id: 'products', label: 'Products' },
   { id: 'categories', label: 'Categories' },
   { id: 'payment-methods', label: 'Payment methods' },
@@ -141,6 +143,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
             </div>
           ) : catalog === undefined ? null : (
             <>
+              {section === 'register' ? <RegisterScreen /> : null}
               {section === 'products' ? (
                 <ProductsScreen catalog={catalog} canManage={canManage} />
               ) : null}
