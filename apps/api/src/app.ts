@@ -10,6 +10,7 @@ import { registerRequestId } from './plugins/request-id.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerOrderRoutes } from './routes/orders.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -46,6 +47,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       registerUserRoutes(api, authDeps);
       registerCatalogRoutes(api, authDeps);
       registerSessionRoutes(api, authDeps);
+      registerOrderRoutes(api, authDeps);
     },
     { prefix: '/api/v1' },
   );

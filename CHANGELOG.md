@@ -43,6 +43,15 @@ All notable changes to this project are recorded here. The format follows
 - A register/cash screen in the back office for opening shifts, recording cash movements, previewing
   and closing with a counted drawer, and viewing the stored reconciliation report.
 - ADR-018 documenting session cash reconciliation and stored closing reports.
+- Order sync API at `POST /api/v1/orders/sync`, with open-order listing, order detail, and cancellation;
+  server-side line snapshots, discount limits, split payments, cash change, receipt numbers and
+  stock deduction in the payment transaction.
+- Shared order/payment Zod schemas, summaries, error codes and API tests covering partial payments,
+  overpaid cash change, idempotent retries, version conflicts, references, discounts, cancellation,
+  stock movements and session-close integration.
+- A **Sell** screen with a product grid, table/tab cart, line quantities and discounts, split payment
+  dialog, change preview and receipt view, plus open-order resume/cancel from the current session.
+- ADR-019 documenting order sync and payment settlement.
 
 ### Changed
 
@@ -56,6 +65,8 @@ All notable changes to this project are recorded here. The format follows
 - README now documents the M3 catalogue routes, CSV columns, back-office URL and versioning rules.
 - README now covers the M4 session/cash routes, expected-cash formula, close rules and report
   behaviour; the back office navigation includes the register and cash screen.
+- README now documents M5 order/payment routes, the Sell screen, receipt and stock rules, and the
+  new orders module; the back office navigation includes Sell.
 
 ## [0.1.0] - 2026-12-08
 

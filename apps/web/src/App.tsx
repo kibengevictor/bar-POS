@@ -8,13 +8,22 @@ import { LoginPage } from './screens/LoginPage';
 import { PaymentMethodsScreen } from './screens/PaymentMethodsScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
+import { SaleScreen } from './screens/SaleScreen';
 import { TablesScreen } from './screens/TablesScreen';
 import { ErrorBanner } from './ui';
 
-const SECTIONS = ['register', 'products', 'categories', 'payment-methods', 'tables'] as const;
+const SECTIONS = [
+  'sell',
+  'register',
+  'products',
+  'categories',
+  'payment-methods',
+  'tables',
+] as const;
 type Section = (typeof SECTIONS)[number];
 
 const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string }> = [
+  { id: 'sell', label: 'Sell' },
   { id: 'register', label: 'Register and cash' },
   { id: 'products', label: 'Products' },
   { id: 'categories', label: 'Categories' },
@@ -28,7 +37,7 @@ function isSection(value: string): value is Section {
 
 function readSection(): Section {
   const hash = window.location.hash.replace(/^#/, '');
-  return isSection(hash) ? hash : 'products';
+  return isSection(hash) ? hash : 'sell';
 }
 
 export function App(): ReactNode {
@@ -143,6 +152,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
             </div>
           ) : catalog === undefined ? null : (
             <>
+              {section === 'sell' ? <SaleScreen catalog={catalog} /> : null}
               {section === 'register' ? <RegisterScreen /> : null}
               {section === 'products' ? (
                 <ProductsScreen catalog={catalog} canManage={canManage} />

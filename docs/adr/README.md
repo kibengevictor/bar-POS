@@ -25,6 +25,7 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 016 | Versioned catalogue delta sync                        | Accepted |
 | 017 | CSV product import semantics                          | Accepted |
 | 018 | Session cash reconciliation and stored reports        | Accepted |
+| 019 | Order sync and payment settlement                     | Accepted |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

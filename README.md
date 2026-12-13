@@ -3,13 +3,14 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M4 — sessions and cash.** The API skeleton, migration runner, database container,
-shared money package, linting, tests and CI are in place. The database enforces tenant-safe
-relationships, state checks and permanent financial rows, and ships with guarded demo data.
-Authentication, revocable sessions, the role matrix and owner-only user management are complete.
-Managers can set up the menu in a Vite/React back office, and all roles can open a register shift,
-record cash in/out, close against a counted drawer and read the stored closing report. The selling
-flow arrives in later milestones (see the project documentation).
+**Current status: M5 — orders and payments.** The API skeleton, migration runner, database
+container, shared money package, linting, tests and CI are in place. The database enforces
+tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
+data. Authentication, revocable sessions, the role matrix and owner-only user management are
+complete. Managers can set up the menu, all roles can open a shift and reconcile cash, and the till
+can save tabs or tables, take split cash/mobile-money payments, calculate change, assign a receipt
+and deduct stock. Refunds, printing and the full offline queue arrive in later milestones (see the
+project documentation).
 
 ## Requirements
 
@@ -57,6 +58,29 @@ If PostgreSQL is already running somewhere else:
 ```bash
 SKIP_DOCKER=1 DATABASE_URL=postgresql://barpos:barpos_dev@localhost:5432/barpos pnpm dev
 ```
+
+## Orders, payments and the sell screen
+
+The back office opens on **Sell**. Choose the active register, then tap products to build the order.
+A sale can stay open as a tab or table, or go straight to payment. The same screen lists open orders
+for the current session, resumes one, or cancels an unpaid order with a reason.
+
+| Route                     | Purpose                                              |
+| ------------------------- | ---------------------------------------------------- |
+| `POST /orders/sync`       | Create or update an order; optionally add payments   |
+| `GET /orders/open`        | Open orders, optionally filtered by session/register |
+| `GET /orders/:id`         | Full order with lines and payments                   |
+| `POST /orders/:id/cancel` | Cancel an unpaid order with a mandatory reason       |
+
+The client sends stable UUIDs for the order, lines and payments. The server snapshots product name,
+price and tax, recalculates every total, enforces the cashier's discount limit and returns the final
+order. Sending the same sync again cannot double-charge or deduct stock twice.
+
+Payments can be split across methods. Cash tendered above the due amount creates a negative cash
+change row; the order is paid when confirmed payments cover the total, and only then receives a
+receipt number and deducts recipe stock. A payment method that requires a reference is rejected
+without one, and confirmed references are unique per business. Once an order has a confirmed
+payment its lines lock; a paid or cancelled order is final. Refunds are the next milestone.
 
 ## Sessions and cash
 
@@ -146,12 +170,13 @@ apps/
     src/users/         owner-only staff management
     src/catalog/       catalogue service, CSV parser and importer
     src/sessions/      session opening, cash movements, close reports
+    src/orders/        order sync, payments, receipts and stock deduction
     src/routes/        parse, validate, check role, call a service
     src/plugins/       request id, error handler, auth middleware
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
   web/                 Vite + React back office and register screen
-    src/screens/       register/cash, categories, products, payment methods, tables
+    src/screens/       sell, register/cash, categories, products, payment methods, tables
     src/api.ts         fetch client with the shared error envelope
     src/auth.tsx       bearer session and current user
 packages/
@@ -206,6 +231,8 @@ opening and closing notes remain editable after close.
 - CSV imports validate every row, match categories by name and never parse money as a float.
 - Sessions enforce one open shift per register, block close with open orders, and store a closing
   report containing payments, references, voided lines and the cash reconciliation.
+- Orders are recalculated on the server, keep stable client UUIDs, lock their lines after the first
+  payment, assign one receipt on payment and deduct recipe stock in the same transaction.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.
 - Every request gets an `x-request-id` header and a Pino JSON log line.
 - The server never returns stack traces or internal messages.
