@@ -1182,3 +1182,156 @@ tbody tr:hover {
     min-width: 0;
   }
 }
+
+.receipt-brand {
+  display: grid;
+  gap: 0.15rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+
+.receipt-brand strong {
+  font-size: 1.1rem;
+}
+
+.receipt-brand span,
+.receipt-foot {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.receipt-foot {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 1rem;
+  text-align: center;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+}
+
+.inline-form .field {
+  flex: 1;
+  min-width: 220px;
+}
+
+.refund-table td:first-child {
+  min-width: 12rem;
+}
+
+.refund-table .muted {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.72rem;
+}
+
+.qty-input {
+  width: 4.5rem;
+  margin-right: 0.35rem;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.refund-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.25rem;
+}
+
+.queue-list {
+  display: grid;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.8rem 1.05rem;
+  border-bottom: 1px solid rgb(40 50 68 / 0.65);
+}
+
+.queue-item:last-child {
+  border-bottom: 0;
+}
+
+.queue-item > div:first-child {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.queue-error {
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 4mm;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .sidebar,
+  .topbar,
+  .page-header,
+  .page-actions,
+  .alert,
+  .modal-backdrop {
+    display: none !important;
+  }
+
+  .app-shell,
+  .main-column,
+  .main,
+  .screen {
+    display: block;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+  }
+
+  .receipt-panel {
+    width: 80mm;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: #fff;
+    box-shadow: none;
+    color: #000;
+  }
+
+  .receipt-panel * {
+    color: #000 !important;
+  }
+
+  .receipt-brand,
+  .receipt-header,
+  .receipt-lines,
+  .receipt-totals,
+  .receipt-payments {
+    border-color: #000 !important;
+  }
+}

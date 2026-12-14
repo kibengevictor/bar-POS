@@ -9,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { apiFetch, clearToken, readToken, writeToken } from './api';
+import { apiFetch, clearToken, isNetworkError, readToken, writeToken } from './api';
+import { CACHE_KEYS, readCache, removeCache, writeCache } from './cache';
 
 export interface SessionUser {
   id: string;
@@ -28,6 +29,11 @@ interface LoginResponse {
 }
 
 interface MeResponse {
+  user: SessionUser;
+}
+
+interface CachedSessionUser {
+  token: string;
   user: SessionUser;
 }
 
@@ -55,12 +61,24 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
     let cancelled = false;
     apiFetch<MeResponse>('/me')
       .then((response) => {
+        writeCache<CachedSessionUser>(CACHE_KEYS.user, {
+          token,
+          user: response.user,
+        });
         if (!cancelled) {
           setUser(response.user);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        const cached = readCache<CachedSessionUser>(CACHE_KEYS.user);
+        if (isNetworkError(error) && cached !== null && cached.token === token) {
+          if (!cancelled) {
+            setUser(cached.user);
+          }
+          return;
+        }
         clearToken();
+        removeCache(CACHE_KEYS.user);
         if (!cancelled) {
           setUser(null);
         }
@@ -84,6 +102,10 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
         token: null,
       });
       writeToken(response.token);
+      writeCache<CachedSessionUser>(CACHE_KEYS.user, {
+        token: response.token,
+        user: response.user,
+      });
       setUser(response.user);
       await queryClient.invalidateQueries();
     },
@@ -93,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
   const logout = useCallback(async (): Promise<void> => {
     await apiFetch<void>('/auth/logout', { method: 'POST' }).catch(() => undefined);
     clearToken();
+    removeCache(CACHE_KEYS.user);
     setUser(null);
     queryClient.clear();
   }, [queryClient]);

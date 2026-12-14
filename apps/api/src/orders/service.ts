@@ -8,6 +8,7 @@ import {
   type OrderPaymentSummary,
   type OrderStatus,
   type OrderSummary,
+  type RefundOrderInput,
   type SyncOrderInput,
 } from '@barpos/shared';
 import { randomUUID } from 'node:crypto';
@@ -137,7 +138,7 @@ function blankToNull(value: string | null | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed;
 }
 
-function toLine(row: OrderLineRow): OrderLineSummary {
+function toLine(row: OrderLineRow, refundedQty = 0): OrderLineSummary {
   return {
     id: row.id,
     order_id: row.order_id,
@@ -154,6 +155,7 @@ function toLine(row: OrderLineRow): OrderLineSummary {
     voided_by: row.voided_by,
     void_reason: row.void_reason,
     refunded_line_id: row.refunded_line_id,
+    refunded_qty: refundedQty,
   };
 }
 
@@ -273,6 +275,28 @@ async function loadOrderDetail(
       .execute(),
   ]);
 
+  const lineRows = lines as OrderLineRow[];
+  const refundedByLine = new Map<string, number>();
+  if (lineRows.length > 0) {
+    const refundedRows = await db
+      .selectFrom('order_lines')
+      .select(['refunded_line_id', sql<number>`coalesce(-sum(qty), 0)::int`.as('refunded_qty')])
+      .where('business_id', '=', businessId)
+      .where(
+        'refunded_line_id',
+        'in',
+        lineRows.map((line) => line.id),
+      )
+      .where('voided_at', 'is', null)
+      .groupBy('refunded_line_id')
+      .execute();
+    for (const refunded of refundedRows) {
+      if (refunded.refunded_line_id !== null) {
+        refundedByLine.set(refunded.refunded_line_id, refunded.refunded_qty);
+      }
+    }
+  }
+
   return {
     id: detail.id,
     business_id: detail.business_id,
@@ -301,7 +325,7 @@ async function loadOrderDetail(
     cancelled_at: detail.cancelled_at === null ? null : detail.cancelled_at.toISOString(),
     cancel_reason: detail.cancel_reason,
     version: detail.version,
-    lines: (lines as OrderLineRow[]).map(toLine),
+    lines: lineRows.map((line) => toLine(line, refundedByLine.get(line.id) ?? 0)),
     payments: (payments as OrderPaymentRow[]).map(toPayment),
   };
 }
@@ -948,6 +972,305 @@ export async function cancelOrder(
       before: order,
       after: detail,
       reason: input.reason.trim(),
+    });
+    return detail;
+  });
+}
+
+export async function findOrderByReceipt(
+  db: Kysely<Database>,
+  businessId: string,
+  receiptNo: string,
+): Promise<OrderSummary> {
+  const row = await db
+    .selectFrom('orders')
+    .select('id')
+    .where('business_id', '=', businessId)
+    .where('receipt_no', '=', receiptNo)
+    .executeTakeFirst();
+
+  if (row === undefined) {
+    throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+  }
+
+  return loadOrderDetail(db, businessId, row.id);
+}
+
+export async function refundOrder(
+  db: Kysely<Database>,
+  actor: AuthUser,
+  originalOrderId: string,
+  input: RefundOrderInput,
+): Promise<OrderSummary> {
+  return db.transaction().execute(async (trx) => {
+    const session = await trx
+      .selectFrom('sessions')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', input.session_id)
+      .forUpdate()
+      .executeTakeFirst();
+
+    if (session === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Session not found.' });
+    }
+    if (session.status !== 'open') {
+      throw new AppError('SESSION_CLOSED');
+    }
+
+    const original = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', originalOrderId)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+
+    if (original === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+    }
+    if (original.status !== 'paid') {
+      throw new AppError('ORDER_NOT_PAID');
+    }
+    if (original.refund_of_order_id !== null) {
+      throw new AppError('REFUND_NOT_ALLOWED');
+    }
+    if (input.id === original.id) {
+      throw new AppError('VALIDATION_FAILED', {
+        message: 'A refund order needs its own id.',
+      });
+    }
+
+    const existing = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', input.id)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+
+    if (existing !== undefined) {
+      if (existing.refund_of_order_id !== original.id) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'That refund id is already used for a different order.',
+        });
+      }
+      return loadOrderDetail(trx, actor.businessId, existing.id);
+    }
+
+    const method = assertMethodAvailable(
+      (await loadPaymentMethods(trx, actor.businessId, [input.payment_method_id])).get(
+        input.payment_method_id,
+      ),
+      await loadRegisterMethodMap(trx, actor.businessId, session.register_id),
+      input.payment_method_id,
+    );
+    const reference = normalizePaymentReference(input.reference);
+    if (method.requires_reference && reference === null) {
+      throw new AppError('VALIDATION_FAILED', {
+        message: `${method.name} requires a reference.`,
+      });
+    }
+
+    const requestedLineIds = input.lines.map((line) => line.original_line_id);
+    const originalLines = (await trx
+      .selectFrom('order_lines')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('order_id', '=', original.id)
+      .where('id', 'in', requestedLineIds)
+      .forUpdate()
+      .execute()) as OrderLineRow[];
+    const originalById = new Map(originalLines.map((line) => [line.id, line]));
+
+    const refundedRows = await trx
+      .selectFrom('order_lines')
+      .select(['refunded_line_id', sql<number>`coalesce(-sum(qty), 0)::int`.as('refunded_qty')])
+      .where('business_id', '=', actor.businessId)
+      .where('refunded_line_id', 'in', requestedLineIds)
+      .where('voided_at', 'is', null)
+      .groupBy('refunded_line_id')
+      .execute();
+    const refundedById = new Map<string, number>();
+    for (const row of refundedRows) {
+      if (row.refunded_line_id !== null) {
+        refundedById.set(row.refunded_line_id, row.refunded_qty);
+      }
+    }
+
+    const now = new Date();
+    const refundLines: Array<{
+      id: string;
+      original: OrderLineRow;
+      qty: number;
+      restock: boolean;
+      lineTotal: number;
+      lineTax: number;
+      discount: number;
+    }> = [];
+
+    for (const requestLine of input.lines) {
+      const originalLine = originalById.get(requestLine.original_line_id);
+      if (originalLine === undefined) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'A refund line does not belong to this order.',
+        });
+      }
+      if (originalLine.voided_at !== null || originalLine.qty <= 0) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'A voided or refund line cannot be refunded.',
+        });
+      }
+
+      const remaining = originalLine.qty - (refundedById.get(originalLine.id) ?? 0);
+      if (requestLine.qty > remaining) {
+        throw new AppError('REFUND_EXCEEDS_SOLD');
+      }
+
+      const totals = lineTotals(
+        originalLine.unit_price,
+        -requestLine.qty,
+        originalLine.discount_bp,
+        originalLine.tax_rate_bp,
+      );
+      refundLines.push({
+        id: randomUUID(),
+        original: originalLine,
+        qty: requestLine.qty,
+        restock: requestLine.restock,
+        lineTotal: totals.lineTotal,
+        lineTax: totals.lineTax,
+        discount: totals.discount,
+      });
+    }
+
+    let total = 0;
+    let taxTotal = 0;
+    let discountTotal = 0;
+    for (const line of refundLines) {
+      total = sumUgx([total, line.lineTotal]);
+      taxTotal = sumUgx([taxTotal, line.lineTax]);
+      discountTotal = sumUgx([discountTotal, line.discount]);
+    }
+
+    const receiptNo = await nextReceiptNumber(trx, actor.businessId);
+
+    await trx
+      .insertInto('orders')
+      .values({
+        id: input.id,
+        business_id: actor.businessId,
+        session_id: session.id,
+        register_id: session.register_id,
+        receipt_no: receiptNo,
+        status: 'paid',
+        table_id: null,
+        tab_name: null,
+        note: input.reason,
+        total,
+        tax_total: taxTotal,
+        discount_total: discountTotal,
+        paid_total: total,
+        change_total: 0,
+        refund_of_order_id: original.id,
+        created_by: actor.id,
+        paid_by: actor.id,
+        paid_at: now,
+        version: 1,
+      })
+      .execute();
+
+    for (const line of refundLines) {
+      await trx
+        .insertInto('order_lines')
+        .values({
+          id: line.id,
+          business_id: actor.businessId,
+          order_id: input.id,
+          product_id: line.original.product_id,
+          name_snapshot: line.original.name_snapshot,
+          unit_price: line.original.unit_price,
+          qty: -line.qty,
+          discount_bp: line.original.discount_bp,
+          tax_rate_bp: line.original.tax_rate_bp,
+          line_total: line.lineTotal,
+          line_tax: line.lineTax,
+          note: line.original.note,
+          refunded_line_id: line.original.id,
+        })
+        .execute();
+    }
+
+    if (total !== 0) {
+      try {
+        await trx
+          .insertInto('payments')
+          .values({
+            id: randomUUID(),
+            business_id: actor.businessId,
+            order_id: input.id,
+            session_id: session.id,
+            payment_method_id: method.id,
+            amount: total,
+            is_change: false,
+            reference,
+            status: 'confirmed',
+            created_by: actor.id,
+          })
+          .execute();
+      } catch (error) {
+        mapPaymentError(error);
+      }
+    }
+
+    for (const line of refundLines) {
+      if (!line.restock) {
+        continue;
+      }
+      const recipes = await trx
+        .selectFrom('recipe_items')
+        .select(['stock_item_id', 'quantity'])
+        .where('business_id', '=', actor.businessId)
+        .where('product_id', '=', line.original.product_id)
+        .execute();
+
+      for (const recipe of recipes) {
+        const quantity = Number(recipe.quantity) * line.qty;
+        if (quantity <= 0) {
+          continue;
+        }
+        await trx
+          .insertInto('stock_movements')
+          .values({
+            business_id: actor.businessId,
+            stock_item_id: recipe.stock_item_id,
+            kind: 'refund_return',
+            quantity: String(quantity),
+            order_line_id: line.id,
+            reason: `Refund ${original.receipt_no ?? original.id}`,
+            created_by: actor.id,
+          })
+          .execute();
+
+        await trx
+          .updateTable('stock_items')
+          .set({ on_hand: sql<string>`on_hand + ${quantity}` })
+          .where('business_id', '=', actor.businessId)
+          .where('id', '=', recipe.stock_item_id)
+          .execute();
+      }
+    }
+
+    const detail = await loadOrderDetail(trx, actor.businessId, input.id);
+    await writeAudit(trx, {
+      businessId: actor.businessId,
+      actorId: actor.id,
+      action: 'order.refunded',
+      entityType: 'order',
+      entityId: detail.id,
+      before: original,
+      after: detail,
+      reason: input.reason,
     });
     return detail;
   });

@@ -9,12 +9,22 @@ import {
   type OrderSummary,
   type RegisterSummary,
   type SessionSummary,
+  type SyncOrderInput,
   type SyncOrderResult,
 } from '@barpos/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { apiFetch, describeError } from '../api';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { apiFetch, describeError, isNetworkError } from '../api';
+import { useAuth } from '../auth';
+import { CACHE_KEYS, readCache, writeCache } from '../cache';
 import { nullableText, wholeNumberOrNull } from '../forms';
+import {
+  enqueuePaidOrder,
+  flushOutbox,
+  readOutbox,
+  retryQueuedOrder,
+  type QueuedOrder,
+} from '../offline';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
 
 const REGISTER_KEY = 'barpos.registerId';
@@ -37,6 +47,9 @@ interface TenderLine {
   amount: string;
   reference: string;
 }
+
+type SyncMutationResult =
+  { kind: 'server'; result: SyncOrderResult } | { kind: 'queued'; queued: QueuedOrder };
 
 function newId(): string {
   return crypto.randomUUID();
@@ -78,7 +91,13 @@ function cartMath(lines: CartLine[]): { total: number; taxTotal: number; discoun
 }
 
 export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode {
+  const { user } = useAuth();
+  const businessId = user?.business_id ?? '';
   const queryClient = useQueryClient();
+  const [online, setOnline] = useState(() => window.navigator.onLine);
+  const [queue, setQueue] = useState<QueuedOrder[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [receiptQueued, setReceiptQueued] = useState(false);
   const [registerId, setRegisterId] = useState(
     () => window.localStorage.getItem(REGISTER_KEY) ?? '',
   );
@@ -98,13 +117,24 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const registersCacheKey = CACHE_KEYS.registers(businessId);
   const registersQuery = useQuery({
-    queryKey: ['registers'],
+    queryKey: ['registers', businessId],
     queryFn: () => apiFetch<{ registers: RegisterSummary[] }>('/registers'),
+    initialData: () =>
+      businessId.length === 0
+        ? undefined
+        : (readCache<{ registers: RegisterSummary[] }>(registersCacheKey) ?? undefined),
   });
 
   const registers = registersQuery.data?.registers ?? [];
   const activeRegisters = registers.filter((register) => register.active);
+
+  useEffect(() => {
+    if (registersQuery.data !== undefined && businessId.length > 0) {
+      writeCache(registersCacheKey, registersQuery.data);
+    }
+  }, [businessId.length, registersCacheKey, registersQuery.data]);
 
   useEffect(() => {
     const data = registersQuery.data;
@@ -122,14 +152,26 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     }
   }, [registerId, registersQuery.data]);
 
+  const sessionCacheKey = CACHE_KEYS.session(businessId, registerId);
   const sessionQuery = useQuery({
     queryKey: ['session-current', registerId],
     queryFn: () =>
       apiFetch<{ session: SessionSummary | null }>(
         `/sessions/current?register_id=${encodeURIComponent(registerId)}`,
       ),
+    initialData: () =>
+      businessId.length === 0 || registerId.length === 0
+        ? undefined
+        : (readCache<{ session: SessionSummary | null }>(sessionCacheKey) ?? undefined),
     enabled: registerId.length > 0,
   });
+
+  useEffect(() => {
+    if (sessionQuery.data !== undefined && businessId.length > 0 && registerId.length > 0) {
+      writeCache(sessionCacheKey, sessionQuery.data);
+    }
+  }, [businessId.length, registerId, sessionCacheKey, sessionQuery.data]);
+
   const session = sessionQuery.data?.session ?? null;
 
   const openOrdersQuery = useQuery({
@@ -139,6 +181,79 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     enabled: session !== null && session.status === 'open',
   });
   const openOrders = openOrdersQuery.data?.orders ?? [];
+
+  const receiptRef = useRef<{ order: OrderSummary | null; queued: boolean }>({
+    order: null,
+    queued: false,
+  });
+  useEffect(() => {
+    receiptRef.current = { order: receipt, queued: receiptQueued };
+  }, [receipt, receiptQueued]);
+
+  function refreshQueue(): void {
+    if (user !== null) {
+      setQueue(readOutbox(user.business_id));
+    }
+  }
+
+  async function flushQueue(): Promise<void> {
+    if (user === null || syncingQueue) {
+      return;
+    }
+    setSyncingQueue(true);
+    try {
+      const result = await flushOutbox(user.business_id);
+      refreshQueue();
+      if (result.synced.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
+        void queryClient.invalidateQueries({ queryKey: ['session-preview', session?.id] });
+        setNotice(`${result.synced.length} queued sale(s) synced to the server.`);
+        const active = receiptRef.current;
+        const official = result.synced.find((item) => item.order.id === active.order?.id);
+        if (active.queued && official !== undefined) {
+          setReceipt(official.order);
+          setReceiptQueued(false);
+        }
+      }
+      if (result.offline) {
+        setNotice('Still offline. Paid sales stay queued on this device.');
+      }
+      if (result.failed.length > 0) {
+        setNotice(`${result.failed.length} queued sale(s) need attention.`);
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  }
+
+  useEffect(() => {
+    if (user === null) {
+      return;
+    }
+    refreshQueue();
+    function handleOnline(): void {
+      setOnline(true);
+      void flushQueue();
+    }
+    function handleOffline(): void {
+      setOnline(false);
+    }
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    if (window.navigator.onLine) {
+      void flushQueue();
+    }
+    const timer = window.setInterval(() => {
+      if (window.navigator.onLine) {
+        void flushQueue();
+      }
+    }, 30_000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.clearInterval(timer);
+    };
+  }, [user?.business_id, session?.id]);
 
   const products = catalog.products.filter((product) => product.active);
   const categories = catalog.categories.filter((category) => category.active);
@@ -168,52 +283,175 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
   const liveChange = Math.max(0, tenderTotal - amountDue);
 
   const sync = useMutation({
-    mutationFn: (payload: { withPayments: boolean }) => {
-      const lines = cart.map((line) => ({
-        id: line.id,
-        product_id: line.productId,
-        qty: line.qty,
-        discount_bp: line.discountBp,
-        note: nullableText(line.note),
-      }));
-      const paymentPayload = payload.withPayments
-        ? tenders
+    mutationFn: async (payload: { withPayments: boolean }): Promise<SyncMutationResult> => {
+      const input: SyncOrderInput = {
+        order: {
+          id: orderId ?? newId(),
+          session_id: session!.id,
+          table_id: tableId === NONE_TABLE ? null : tableId,
+          tab_name: nullableText(tabName),
+          note: nullableText(note),
+          ...(orderVersion === undefined ? {} : { version: orderVersion }),
+          lines: cart.map((line) => ({
+            id: line.id,
+            product_id: line.productId,
+            qty: line.qty,
+            discount_bp: line.discountBp,
+            note: nullableText(line.note),
+          })),
+        },
+        payments: payload.withPayments
+          ? tenders
+              .map((tender) => {
+                const amount = wholeNumberOrNull(tender.amount);
+                if (amount === null || amount <= 0) {
+                  return null;
+                }
+                return {
+                  id: tender.id,
+                  payment_method_id: tender.methodId,
+                  amount,
+                  reference: nullableText(tender.reference),
+                };
+              })
+              .filter((payment): payment is NonNullable<typeof payment> => payment !== null)
+          : [],
+      };
+
+      try {
+        const result = await apiFetch<SyncOrderResult>('/orders/sync', {
+          method: 'POST',
+          body: input,
+        });
+        return { kind: 'server', result };
+      } catch (error) {
+        if (
+          payload.withPayments &&
+          user !== null &&
+          existingPaidTotal === 0 &&
+          tenderTotal >= totals.total &&
+          isNetworkError(error)
+        ) {
+          const queued = enqueuePaidOrder(
+            user.business_id,
+            registerId,
+            input,
+            totals.total,
+            cart.length,
+          );
+          return { kind: 'queued', queued };
+        }
+        throw error;
+      }
+    },
+    onSuccess: (result, variables) => {
+      if (result.kind === 'queued') {
+        if (user === null || session === null) {
+          return;
+        }
+        const queued = result.queued;
+        const createdAt = queued.queued_at;
+        const table = tables.find((item) => item.id === tableId);
+        const local: OrderSummary = {
+          id: queued.id,
+          business_id: user.business_id,
+          session_id: session.id,
+          session_number: session.number,
+          register_id: registerId,
+          register_name:
+            registers.find((register) => register.id === registerId)?.name ?? 'Register',
+          receipt_no: queued.local_receipt,
+          status: 'paid',
+          table_id: tableId === NONE_TABLE ? null : tableId,
+          table_name: table?.name ?? null,
+          tab_name: nullableText(tabName),
+          note: nullableText(note),
+          total: totals.total,
+          tax_total: totals.taxTotal,
+          discount_total: totals.discountTotal,
+          paid_total: totals.total,
+          change_total: liveChange,
+          refund_of_order_id: null,
+          created_by: user.id,
+          created_by_name: user.name,
+          paid_by: user.id,
+          paid_by_name: user.name,
+          created_at: createdAt,
+          paid_at: createdAt,
+          cancelled_at: null,
+          cancel_reason: null,
+          version: 1,
+          lines: cart.map((line) => {
+            const calculated = calcLine({
+              unitPrice: line.unitPrice,
+              qty: line.qty,
+              discountBp: line.discountBp,
+              taxRateBp: line.taxRateBp,
+            });
+            return {
+              id: line.id,
+              order_id: queued.id,
+              product_id: line.productId,
+              name_snapshot: line.name,
+              unit_price: line.unitPrice,
+              qty: line.qty,
+              discount_bp: line.discountBp,
+              tax_rate_bp: line.taxRateBp,
+              line_total: calculated.lineTotal,
+              line_tax: calculated.lineTax,
+              note: nullableText(line.note),
+              voided_at: null,
+              voided_by: null,
+              void_reason: null,
+              refunded_line_id: null,
+              refunded_qty: 0,
+            };
+          }),
+          payments: tenders
             .map((tender) => {
               const amount = wholeNumberOrNull(tender.amount);
               if (amount === null || amount <= 0) {
                 return null;
               }
+              const method = methods.find((item) => item.id === tender.methodId);
               return {
                 id: tender.id,
                 payment_method_id: tender.methodId,
+                payment_method_name: method?.name ?? 'Payment',
+                payment_method_kind: method?.kind ?? 'other',
                 amount,
+                is_change: false,
                 reference: nullableText(tender.reference),
+                status: 'confirmed' as const,
+                created_by: user.id,
+                created_by_name: user.name,
+                created_at: createdAt,
               };
             })
-            .filter((payment): payment is NonNullable<typeof payment> => payment !== null)
-        : [];
-      return apiFetch<SyncOrderResult>('/orders/sync', {
-        method: 'POST',
-        body: {
-          order: {
-            id: orderId ?? newId(),
-            session_id: session!.id,
-            table_id: tableId === NONE_TABLE ? null : tableId,
-            tab_name: nullableText(tabName),
-            note: nullableText(note),
-            ...(orderVersion === undefined ? {} : { version: orderVersion }),
-            lines,
-          },
-          payments: paymentPayload,
-        },
-      });
-    },
-    onSuccess: (result, variables) => {
-      const order = result.order;
+            .filter((payment): payment is NonNullable<typeof payment> => payment !== null),
+        };
+
+        setReceipt(local);
+        setReceiptQueued(true);
+        setOrderId(queued.id);
+        setOrderVersion(1);
+        setExistingPaidTotal(totals.total);
+        setLocked(false);
+        setCart([]);
+        setTenders([]);
+        setPaymentsOpen(false);
+        setError(null);
+        setNotice(null);
+        setQueue(readOutbox(user.business_id));
+        return;
+      }
+
+      const order = result.result.order;
       setOrderId(order.id);
       setOrderVersion(order.version);
       setExistingPaidTotal(order.paid_total);
       setLocked(order.payments.some((payment) => !payment.is_change));
+      setReceiptQueued(false);
       setError(null);
       setPaymentsOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
@@ -266,6 +504,8 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     setNote('');
     setTenders([]);
     setPaymentsOpen(false);
+    setReceipt(null);
+    setReceiptQueued(false);
     setNotice(null);
     setError(null);
   }
@@ -446,17 +686,42 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     return (
       <div className="screen">
         <PageHeader
-          title="Sale complete"
-          description={`Receipt ${receipt.receipt_no ?? '—'} · ${receipt.register_name}`}
+          title={receiptQueued ? 'Sale queued' : 'Sale complete'}
+          description={`${
+            receiptQueued ? 'Local receipt' : 'Receipt'
+          } ${receipt.receipt_no ?? '—'} · ${receipt.register_name}`}
           actions={
-            <button type="button" className="button button-primary" onClick={resetSale}>
-              New sale
-            </button>
+            <>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  window.print();
+                }}
+              >
+                Print receipt
+              </button>
+              <button type="button" className="button button-primary" onClick={resetSale}>
+                New sale
+              </button>
+            </>
           }
         />
+        {receiptQueued ? (
+          <div className="alert alert-info">
+            Saved on this device. The sale will sync automatically and receive an official receipt
+            number when the server is reachable.
+          </div>
+        ) : null}
         <div className="panel receipt-panel">
+          <div className="receipt-brand">
+            <strong>{catalog.settings.receipt_header ?? catalog.settings.name}</strong>
+            {catalog.settings.address === null ? null : <span>{catalog.settings.address}</span>}
+            {catalog.settings.phone === null ? null : <span>{catalog.settings.phone}</span>}
+            {catalog.settings.tin === null ? null : <span>TIN {catalog.settings.tin}</span>}
+          </div>
           <div className="receipt-header">
-            <span className="eyebrow">Paid</span>
+            <span className="eyebrow">{receiptQueued ? 'Queued · Paid' : 'Paid'}</span>
             <strong>{receipt.receipt_no}</strong>
             <span className="muted">
               {new Date(receipt.paid_at ?? receipt.created_at).toLocaleString()}
@@ -496,12 +761,16 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
             {receipt.payments.map((payment) => (
               <div key={payment.id}>
                 <span>
-                  {payment.payment_method_name}
+                  {payment.is_change ? 'Change' : payment.payment_method_name}
                   {payment.reference === null ? '' : ` · ${payment.reference}`}
                 </span>
                 <strong>{formatUgx(payment.amount)}</strong>
               </div>
             ))}
+          </div>
+          <div className="receipt-foot">
+            <span>{catalog.settings.receipt_footer ?? 'Thank you.'}</span>
+            <span>{receipt.receipt_no}</span>
           </div>
         </div>
       </div>
@@ -534,6 +803,11 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
 
       <ErrorBanner message={error} />
       {notice === null ? null : <div className="alert alert-info">{notice}</div>}
+      {online ? null : (
+        <div className="alert alert-info">
+          Offline. Fully paid sales will be saved on this device and synced later.
+        </div>
+      )}
       {registersQuery.isError ? (
         <ErrorBanner message={describeError(registersQuery.error)} />
       ) : null}
@@ -857,6 +1131,58 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
                 </div>
               )}
             </section>
+
+            {queue.length === 0 ? null : (
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Offline queue</h3>
+                    <span className="muted">{queue.length} sale(s) waiting for the server</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button-small"
+                    onClick={() => void flushQueue()}
+                    disabled={syncingQueue || !online}
+                  >
+                    {syncingQueue ? 'Syncing...' : 'Sync now'}
+                  </button>
+                </div>
+                <div className="queue-list">
+                  {queue.map((queued) => (
+                    <div key={queued.id} className="queue-item">
+                      <div>
+                        <strong>{queued.local_receipt}</strong>
+                        <span className="muted">
+                          {formatUgx(queued.total)} · {queued.line_count} line(s) ·{' '}
+                          {new Date(queued.queued_at).toLocaleString()}
+                        </span>
+                        {queued.last_error === null ? null : (
+                          <span className="queue-error">{queued.last_error}</span>
+                        )}
+                      </div>
+                      <div className="row-actions">
+                        {queued.status === 'failed' && user !== null ? (
+                          <button
+                            type="button"
+                            className="button button-small"
+                            onClick={() => {
+                              retryQueuedOrder(user.business_id, queued.id);
+                              refreshQueue();
+                              void flushQueue();
+                            }}
+                          >
+                            Retry
+                          </button>
+                        ) : (
+                          <span className="pill pill-muted">Pending</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </aside>
         </div>
       )}

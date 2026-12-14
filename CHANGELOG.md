@@ -52,6 +52,18 @@ All notable changes to this project are recorded here. The format follows
 - A **Sell** screen with a product grid, table/tab cart, line quantities and discounts, split payment
   dialog, change preview and receipt view, plus open-order resume/cancel from the current session.
 - ADR-019 documenting order sync and payment settlement.
+- Refund API: `GET /orders/lookup` and manager-only `POST /orders/:id/refund`, creating negative paid
+  refund orders with their own receipts, linked refunded lines, negative payments, optional stock
+  returns, audit events and idempotent retries.
+- A manager **Refunds** screen for receipt lookup, per-line refund quantities, restock choices,
+  reason and refund payment/reference capture, with a printable refund receipt.
+- Shared refund/lookup Zod schemas, `refunded_qty` on order lines, and refund error codes.
+- A paid-sale outbox for network failures, local `L-` receipts, automatic and manual sync, status
+  and retry display, and replacement with the official receipt after sync.
+- Cached user, catalogue, register and session data for offline reloads, plus a production
+  app-shell service worker.
+- 80 mm browser print styling and receipt branding from catalogue settings.
+- ADR-020 (refund orders) and ADR-021 (offline outbox and shell cache).
 
 ### Changed
 
@@ -67,6 +79,9 @@ All notable changes to this project are recorded here. The format follows
   behaviour; the back office navigation includes the register and cash screen.
 - README now documents M5 order/payment routes, the Sell screen, receipt and stock rules, and the
   new orders module; the back office navigation includes Sell.
+- README now documents M6 refunds, browser receipt printing, offline selling and the outbox, and
+  the new Refunds screen; the UI also caches data for offline reloads.
+- ESLint now recognizes service-worker globals in `apps/web/public/sw.js`.
 
 ## [0.1.0] - 2026-12-08
 

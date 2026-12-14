@@ -3,17 +3,20 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, describeError } from './api';
 import { useAuth, type SessionUser } from './auth';
+import { CACHE_KEYS, readCache, writeCache } from './cache';
 import { CategoriesScreen } from './screens/CategoriesScreen';
 import { LoginPage } from './screens/LoginPage';
 import { PaymentMethodsScreen } from './screens/PaymentMethodsScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
+import { RefundsScreen } from './screens/RefundsScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
 import { SaleScreen } from './screens/SaleScreen';
 import { TablesScreen } from './screens/TablesScreen';
-import { ErrorBanner } from './ui';
+import { EmptyState, ErrorBanner } from './ui';
 
 const SECTIONS = [
   'sell',
+  'refunds',
   'register',
   'products',
   'categories',
@@ -22,8 +25,9 @@ const SECTIONS = [
 ] as const;
 type Section = (typeof SECTIONS)[number];
 
-const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string }> = [
+const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string; managerOnly?: boolean }> = [
   { id: 'sell', label: 'Sell' },
+  { id: 'refunds', label: 'Refunds', managerOnly: true },
   { id: 'register', label: 'Register and cash' },
   { id: 'products', label: 'Products' },
   { id: 'categories', label: 'Categories' },
@@ -71,11 +75,22 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
     return () => window.removeEventListener('hashchange', syncSection);
   }, []);
 
+  const catalogCacheKey = CACHE_KEYS.catalog(user.business_id);
+  const [cachedCatalog] = useState(() =>
+    readCache<CatalogResponse>(CACHE_KEYS.catalog(user.business_id)),
+  );
   const catalogQuery = useQuery({
-    queryKey: ['catalog'],
+    queryKey: ['catalog', user.business_id],
     queryFn: () => apiFetch<CatalogResponse>('/catalog?since=0'),
+    initialData: cachedCatalog ?? undefined,
     staleTime: 15_000,
   });
+
+  useEffect(() => {
+    if (catalogQuery.data !== undefined) {
+      writeCache(catalogCacheKey, catalogQuery.data);
+    }
+  }, [catalogCacheKey, catalogQuery.data]);
 
   function navigate(next: Section): void {
     window.location.hash = next;
@@ -84,6 +99,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
 
   const canManage = user.role !== 'cashier';
   const catalog = catalogQuery.data;
+  const navItems = NAV_ITEMS.filter((item) => item.managerOnly !== true || canManage);
 
   return (
     <div className="app-shell">
@@ -99,7 +115,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
         </div>
 
         <nav className="nav" aria-label="Back office sections">
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -143,7 +159,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
               <div className="spinner" />
               <p>Loading catalogue...</p>
             </div>
-          ) : catalogQuery.isError ? (
+          ) : catalogQuery.isError && catalog === undefined ? (
             <div className="stack">
               <ErrorBanner message={describeError(catalogQuery.error)} />
               <button type="button" className="button" onClick={() => void catalogQuery.refetch()}>
@@ -152,7 +168,19 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
             </div>
           ) : catalog === undefined ? null : (
             <>
+              {catalogQuery.isError ? (
+                <div className="alert alert-info">
+                  Showing the cached catalogue while the server is unreachable.
+                </div>
+              ) : null}
               {section === 'sell' ? <SaleScreen catalog={catalog} /> : null}
+              {section === 'refunds' ? (
+                canManage ? (
+                  <RefundsScreen catalog={catalog} />
+                ) : (
+                  <EmptyState>Refunds are available to managers and owners.</EmptyState>
+                )
+              ) : null}
               {section === 'register' ? <RegisterScreen /> : null}
               {section === 'products' ? (
                 <ProductsScreen catalog={catalog} canManage={canManage} />

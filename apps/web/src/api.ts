@@ -98,6 +98,16 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   return data as T;
 }
 
+export function isNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    return true;
+  }
+  return (
+    error instanceof Error &&
+    /fetch failed|failed to fetch|networkerror|load failed/i.test(error.message)
+  );
+}
+
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     return error.message;

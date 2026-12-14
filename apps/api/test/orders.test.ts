@@ -380,6 +380,193 @@ suite('orders and payments', () => {
     expect((refused.json() as ApiErrorBody).error.code).toBe('ORDER_FINAL');
   });
 
+  it('refunds paid lines with stock return, receipt, lookup and idempotent retries', async () => {
+    const before = await stockLevel(CLUB_STOCK);
+    const original = await createOrder(
+      managerToken,
+      orderPayload([line(CLUB_BEER, 2)], { tab_name: 'Refund me' }),
+      [payment(CASH_METHOD, 8_000)],
+    );
+    expect(original.status).toBe('paid');
+
+    const originalLine = original.lines[0]!;
+    const refundId = randomUUID();
+    const payload = {
+      id: refundId,
+      session_id: sessionId,
+      payment_method_id: CASH_METHOD,
+      reference: null,
+      reason: 'One bottle returned',
+      lines: [{ original_line_id: originalLine.id, qty: 1, restock: true }],
+    };
+
+    const forbidden = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(cashierToken),
+      payload,
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    const refunded = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload,
+    });
+    expect(refunded.statusCode).toBe(200);
+    const refund = (refunded.json() as { order: OrderSummary }).order;
+    expect(refund).toMatchObject({
+      id: refundId,
+      status: 'paid',
+      refund_of_order_id: original.id,
+      total: -4_000,
+      tax_total: -610,
+      discount_total: 0,
+      paid_total: -4_000,
+      change_total: 0,
+      version: 1,
+    });
+    expect(refund.receipt_no).not.toBeNull();
+    expect(refund.receipt_no).not.toBe(original.receipt_no);
+    expect(refund.lines).toHaveLength(1);
+    expect(refund.lines[0]).toMatchObject({
+      product_id: CLUB_BEER,
+      qty: -1,
+      line_total: -4_000,
+      refunded_line_id: originalLine.id,
+      refunded_qty: 0,
+    });
+    expect(refund.payments).toHaveLength(1);
+    expect(refund.payments[0]).toMatchObject({
+      payment_method_id: CASH_METHOD,
+      amount: -4_000,
+      is_change: false,
+      status: 'confirmed',
+    });
+    expect(await stockLevel(CLUB_STOCK)).toBe(before - 1);
+
+    const retry = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload,
+    });
+    expect(retry.statusCode).toBe(200);
+    expect((retry.json() as { order: OrderSummary }).order.id).toBe(refundId);
+    expect(await stockLevel(CLUB_STOCK)).toBe(before - 1);
+
+    const lookup = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders/lookup?receipt_no=${encodeURIComponent(original.receipt_no!)}`,
+      headers: bearer(managerToken),
+    });
+    expect(lookup.statusCode).toBe(200);
+    const lookupOrder = (lookup.json() as { order: OrderSummary }).order;
+    expect(lookupOrder.id).toBe(original.id);
+    expect(lookupOrder.lines[0]?.refunded_qty).toBe(1);
+
+    const tooMany = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload: {
+        ...payload,
+        id: randomUUID(),
+        lines: [{ original_line_id: originalLine.id, qty: 2, restock: true }],
+      },
+    });
+    expect(tooMany.statusCode).toBe(422);
+    expect((tooMany.json() as ApiErrorBody).error.code).toBe('REFUND_EXCEEDS_SOLD');
+
+    const refundOfRefund = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${refund.id}/refund`,
+      headers: bearer(managerToken),
+      payload: {
+        ...payload,
+        id: randomUUID(),
+        lines: [{ original_line_id: refund.lines[0]!.id, qty: 1, restock: true }],
+      },
+    });
+    expect(refundOfRefund.statusCode).toBe(409);
+    expect((refundOfRefund.json() as ApiErrorBody).error.code).toBe('REFUND_NOT_ALLOWED');
+  });
+
+  it('refunds by mobile money without restocking and validates references', async () => {
+    const before = await stockLevel(COKE_STOCK);
+    const original = await createOrder(managerToken, orderPayload([line(COCA_COLA, 1)]), [
+      payment(CASH_METHOD, 2_000),
+    ]);
+    const originalLine = original.lines[0]!;
+    const refundId = randomUUID();
+    const reference = `REFUND-MOMO-${randomUUID()}`;
+    const payload = {
+      id: refundId,
+      session_id: sessionId,
+      payment_method_id: MOMO_METHOD,
+      reference,
+      reason: 'Customer returned a warm bottle',
+      lines: [{ original_line_id: originalLine.id, qty: 1, restock: false }],
+    };
+
+    const missingReference = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload: { ...payload, reference: null },
+    });
+    expect(missingReference.statusCode).toBe(400);
+
+    const refunded = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload,
+    });
+    expect(refunded.statusCode).toBe(200);
+    const refund = (refunded.json() as { order: OrderSummary }).order;
+    expect(refund).toMatchObject({
+      status: 'paid',
+      refund_of_order_id: original.id,
+      total: -2_000,
+    });
+    expect(refund.payments[0]).toMatchObject({
+      payment_method_id: MOMO_METHOD,
+      amount: -2_000,
+      reference,
+    });
+    expect(await stockLevel(COKE_STOCK)).toBe(before - 1);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${original.id}/refund`,
+      headers: bearer(managerToken),
+      payload: { ...payload, id: randomUUID(), reference: `REFUND-MOMO-${randomUUID()}` },
+    });
+    expect(second.statusCode).toBe(422);
+    expect((second.json() as ApiErrorBody).error.code).toBe('REFUND_EXCEEDS_SOLD');
+  });
+
+  it('refuses to refund an unpaid order', async () => {
+    const open = await createOrder(managerToken, orderPayload([line(CLUB_BEER, 1)]));
+    const result = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${open.id}/refund`,
+      headers: bearer(managerToken),
+      payload: {
+        id: randomUUID(),
+        session_id: sessionId,
+        payment_method_id: CASH_METHOD,
+        reason: 'Not paid yet',
+        lines: [{ original_line_id: open.lines[0]!.id, qty: 1, restock: true }],
+      },
+    });
+    expect(result.statusCode).toBe(422);
+    expect((result.json() as ApiErrorBody).error.code).toBe('ORDER_NOT_PAID');
+    await cancel(managerToken, open.id, 'Test cleanup');
+  });
+
   it('blocks session close while an order is open, then closes and rejects new sales', async () => {
     const open = await createOrder(cashierToken, orderPayload([line(CLUB_BEER, 1)]));
 

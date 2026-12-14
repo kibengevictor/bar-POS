@@ -1,4 +1,10 @@
-import { cancelOrderSchema, openOrdersQuerySchema, syncOrderSchema } from '@barpos/shared';
+import {
+  cancelOrderSchema,
+  openOrdersQuerySchema,
+  orderLookupQuerySchema,
+  refundOrderSchema,
+  syncOrderSchema,
+} from '@barpos/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -7,7 +13,14 @@ import {
   requirePermission,
   type AuthDependencies,
 } from '../plugins/auth.js';
-import { cancelOrder, getOrder, listOpenOrders, syncOrder } from '../orders/service.js';
+import {
+  cancelOrder,
+  findOrderByReceipt,
+  getOrder,
+  listOpenOrders,
+  refundOrder,
+  syncOrder,
+} from '../orders/service.js';
 
 const idParamsSchema = z.object({ id: z.uuid() });
 
@@ -34,6 +47,21 @@ export function registerOrderRoutes(app: FastifyInstance, deps: AuthDependencies
   );
 
   app.get(
+    '/orders/lookup',
+    { preHandler: [authenticate, requirePermission('orders:read')] },
+    async (request) => {
+      const query = orderLookupQuerySchema.parse(request.query);
+      return {
+        order: await findOrderByReceipt(
+          deps.db,
+          mustAuth(request).user.businessId,
+          query.receipt_no,
+        ),
+      };
+    },
+  );
+
+  app.get(
     '/orders/:id',
     { preHandler: [authenticate, requirePermission('orders:read')] },
     async (request) => {
@@ -49,6 +77,16 @@ export function registerOrderRoutes(app: FastifyInstance, deps: AuthDependencies
       const { id } = idParamsSchema.parse(request.params);
       const input = cancelOrderSchema.parse(request.body);
       return { order: await cancelOrder(deps.db, mustAuth(request).user, id, input) };
+    },
+  );
+
+  app.post(
+    '/orders/:id/refund',
+    { preHandler: [authenticate, requirePermission('refund:create')] },
+    async (request) => {
+      const { id } = idParamsSchema.parse(request.params);
+      const input = refundOrderSchema.parse(request.body);
+      return { order: await refundOrder(deps.db, mustAuth(request).user, id, input) };
     },
   );
 }

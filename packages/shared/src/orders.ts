@@ -61,6 +61,42 @@ export const cancelOrderSchema = z
   .strict();
 export type CancelOrderInput = z.infer<typeof cancelOrderSchema>;
 
+export const refundLineSchema = z
+  .object({
+    original_line_id: z.uuid(),
+    qty: z.number().int().positive().max(1000),
+    restock: z.boolean().default(true),
+  })
+  .strict();
+export type RefundLineInput = z.infer<typeof refundLineSchema>;
+
+export const refundOrderSchema = z
+  .object({
+    id: z.uuid(),
+    session_id: z.uuid(),
+    payment_method_id: z.uuid(),
+    reference: z.string().trim().max(100).nullable().optional(),
+    reason: z.string().trim().min(1).max(500),
+    lines: z.array(refundLineSchema).min(1).max(200),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      new Set(value.lines.map((line) => line.original_line_id)).size === value.lines.length,
+    {
+      message: 'Original line ids must be unique',
+      path: ['lines'],
+    },
+  );
+export type RefundOrderInput = z.infer<typeof refundOrderSchema>;
+
+export const orderLookupQuerySchema = z
+  .object({
+    receipt_no: z.string().trim().min(1).max(50),
+  })
+  .strict();
+export type OrderLookupQuery = z.infer<typeof orderLookupQuerySchema>;
+
 export const openOrdersQuerySchema = z
   .object({
     session_id: z.uuid().optional(),
@@ -85,6 +121,7 @@ export interface OrderLineSummary {
   voided_by: string | null;
   void_reason: string | null;
   refunded_line_id: string | null;
+  refunded_qty: number;
 }
 
 export interface OrderPaymentSummary {
@@ -142,5 +179,13 @@ export interface OpenOrdersResult {
 }
 
 export interface CancelOrderResult {
+  order: OrderSummary;
+}
+
+export interface RefundOrderResult {
+  order: OrderSummary;
+}
+
+export interface OrderLookupResult {
   order: OrderSummary;
 }
