@@ -3,7 +3,7 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M8 — tabs, management reports and CSV export.** The API skeleton, migration runner,
+**Current status: M9 — stock items, recipes and movements.** The API skeleton, migration runner,
 database container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
 data. Authentication, revocable sessions, the role matrix and owner-only user management are
@@ -12,7 +12,9 @@ can save tabs or tables, take split cash/mobile-money payments, calculate change
 and deduct stock. Managers can look up a paid receipt, refund selected quantities with optional
 restocking, and print refund receipts. Managers can move, merge and split tabs, void unpaid lines
 with manager PIN approval, and view sales, open-tab, stock, void/refund and audit reports as JSON or
-CSV. Paid sales taken while the API is unreachable can wait in a browser outbox and sync later.
+CSV. Managers can also create stock items, set product recipes, record receipts, adjustments and
+wastage, run stock takes, review movement history and act on low-stock alerts. Paid sales taken while
+the API is unreachable can wait in a browser outbox and sync later.
 
 ## Requirements
 
@@ -142,6 +144,32 @@ with reasons; and the audit log.
 Pass `format=csv` to download any report. CSV responses set `text/csv` and an attachment filename.
 The audit route also accepts `action` (for example `order.line_voided`) and `entity_type` filters.
 
+## Stock and recipes
+
+The **Stock and recipes** screen is available to owners and managers. Stock items use a base unit of
+`ml`, `g` or `unit`; amounts are decimals with at most three places. The screen shows on-hand and
+reorder levels, flags items at or below reorder (or below zero), records receipts, adjustments,
+wastage and stock takes, and lists movement history. Opening stock is recorded as an `opening`
+movement instead of writing the balance directly.
+
+| Route                             | Permission     | Purpose                                        |
+| --------------------------------- | -------------- | ---------------------------------------------- |
+| `GET /stock-items`                | `stock:manage` | Stock levels and low/negative flags            |
+| `POST /stock-items`               | `stock:manage` | Create an item, optionally with opening stock  |
+| `PATCH /stock-items/:id`          | `stock:manage` | Rename, set reorder level or archive           |
+| `GET /stock-items/:id/movements`  | `stock:manage` | Movement history, newest first (`limit` 1–500) |
+| `POST /stock-items/:id/movements` | `stock:manage` | Receipt, adjustment, wastage or stock take     |
+| `GET /products/:id/recipe`        | `stock:manage` | Current recipe for a stock-tracked product     |
+| `PUT /products/:id/recipe`        | `stock:manage` | Replace a recipe; `{ "items": [] }` clears it  |
+
+A movement body uses `kind` plus `quantity` and a mandatory `reason`: `receipt` and `wastage` take a
+positive quantity, `adjustment` is signed, and `stock_take` takes `counted_quantity` instead. The
+server stores wastage as a negative `wastage` movement and a stock take as the difference in an
+`adjustment` movement. An optional client UUID makes a movement retry idempotent. Recipes may use
+active stock items only and require the product to have stock tracking enabled. Selling a paid order
+deducts recipe quantities in the payment transaction; a refund with restock enabled returns them.
+Stock movements are append-only; correct a mistake with a new adjustment rather than editing history.
+
 ## Offline selling
 
 The web app caches the signed-in user, catalogue, registers and each register's current session in
@@ -247,13 +275,14 @@ apps/
     src/sessions/      session opening, cash movements, close reports
     src/orders/        order sync, payments, receipts, stock and tab operations
     src/reports/       management report queries and CSV formatting
+    src/stock/         stock items, movements, recipes and stock takes
     src/routes/        parse, validate, check role, call a service
     src/plugins/       request id, error handler, auth middleware
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
   web/                 Vite + React back office and register screen
     public/sw.js       production app-shell service worker
-    src/screens/       sell, refunds, reports, register/cash, categories, products, payment methods, tables
+    src/screens/       sell, refunds, reports, stock/recipes, register/cash, categories, products, payment methods, tables
     src/api.ts         fetch client with the shared error envelope
     src/auth.tsx       bearer session and current user
     src/cache.ts       localStorage cache for offline reloads
@@ -294,7 +323,9 @@ opening and closing notes remain editable after close. M6 adds no schema change:
 the existing `refunded_line_id`, negative order/payment values and `refund_return` stock movement
 kind already permitted by the M1–M5 schema. M7 and M8 also need no schema change: tab operations
 reuse existing order/line fields, and reports read existing orders, payments, stock movements and
-audit rows.
+audit rows. M9 needs no schema change either: it writes the existing `opening`, `receipt`,
+`adjustment` and `wastage` movement kinds, stores stock takes as adjustments, and replaces existing
+recipe rows.
 
 ## Ground rules already enforced
 
@@ -324,6 +355,8 @@ audit rows.
   session; paid orders are never edited.
 - Management reports are manager/owner only, date ranges use the business timezone, and every
   report has a CSV export.
+- Stock movements are append-only and tenant-scoped; receipts, adjustments, wastage and stock takes
+  lock the stock item, update the cached balance and write an audit row in one transaction.
 - Paid sales can wait in a browser outbox when the API is unreachable; queued payloads are replayed
   through the same idempotent `orders/sync` contract and only fully paid sales are accepted.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.

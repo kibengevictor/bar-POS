@@ -1387,3 +1387,87 @@ tbody tr:hover {
     border-color: #000 !important;
   }
 }
+
+.stock-tabs {
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgb(18 24 35 / 0.75);
+}
+
+.stock-history {
+  margin-top: 1.2rem;
+}
+
+.stock-pill {
+  margin-left: 0.4rem;
+}
+
+.pill-warn {
+  background: rgb(224 162 59 / 0.16);
+  color: var(--accent-strong);
+}
+
+.stock-warning {
+  color: var(--accent-strong);
+}
+
+.stock-danger {
+  color: var(--danger);
+}
+
+.stock-good {
+  color: var(--good);
+}
+
+.recipe-picker {
+  align-items: end;
+}
+
+.recipe-summary {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.72rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.018);
+}
+
+.recipe-summary span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.recipe-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 12rem) auto;
+  gap: 0.65rem;
+  align-items: end;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.018);
+}
+
+.recipe-row > .button {
+  min-height: 2.7rem;
+}
+
+.recipe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+
+@media (max-width: 720px) {
+  .recipe-row {
+    grid-template-columns: 1fr;
+  }
+
+  .recipe-row > .button {
+    justify-self: start;
+  }
+}

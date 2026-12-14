@@ -77,7 +77,16 @@ All notable changes to this project are recorded here. The format follows
   download using the current bearer token.
 - Shared report query schemas and response types, report service queries, CSV formatting and API
   tests covering totals, permissions, filters, validation and CSV headers.
-- ADR-022 (tab operations and approved voids) and ADR-023 (management reports and CSV).
+- Manager/owner stock API: create, update and list stock items; receipt, signed adjustment, wastage
+  and stock-take movements; movement history; and atomic per-product recipe replacement.
+- Idempotent stock movements by optional client UUID, exact three-decimal quantity handling, low-stock
+  and negative-stock flags, and audit events for stock items, movements and recipes.
+- A manager/owner **Stock and recipes** screen for opening stock, receiving, adjustments, wastage,
+  stock takes, low-stock indicators, movement history and recipe editing.
+- Shared stock and recipe Zod schemas/types, unit tests and real-PostgreSQL API tests covering
+  permissions, balances, stock-take variance, retries, recipes, sale deduction and refund returns.
+- ADR-022 (tab operations and approved voids), ADR-023 (management reports and CSV) and ADR-024
+  (stock items, recipes and movements).
 
 ### Changed
 
@@ -98,6 +107,8 @@ All notable changes to this project are recorded here. The format follows
 - ESLint now recognizes service-worker globals in `apps/web/public/sw.js`.
 - README now documents M7 tab operations/voids and M8 management reports; the back office navigation
   includes Reports. M7 and M8 require no schema migration.
+- README now documents M9 stock items, recipes, movements, stock takes and low-stock behaviour; the
+  back office navigation includes Stock and recipes. M9 requires no schema migration.
 
 ## [0.1.0] - 2026-12-08
 

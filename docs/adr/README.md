@@ -30,6 +30,7 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 021 | Offline outbox and app-shell cache                    | Accepted |
 | 022 | Transactional tab operations and approved line voids  | Accepted |
 | 023 | Manager reports from operational tables with CSV      | Accepted |
+| 024 | Stock items, recipes and append-only stock movements  | Accepted |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

@@ -13,6 +13,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerOrderRoutes } from './routes/orders.js';
 import { registerReportRoutes } from './routes/reports.js';
 import { registerSessionRoutes } from './routes/sessions.js';
+import { registerStockRoutes } from './routes/stock.js';
 import { registerUserRoutes } from './routes/users.js';
 
 export interface AppDependencies {
@@ -50,6 +51,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       registerSessionRoutes(api, authDeps);
       registerOrderRoutes(api, authDeps);
       registerReportRoutes(api, authDeps);
+      registerStockRoutes(api, authDeps);
     },
     { prefix: '/api/v1' },
   );

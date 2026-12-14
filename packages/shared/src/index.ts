@@ -5,3 +5,4 @@ export * from './money.js';
 export * from './orders.js';
 export * from './reports.js';
 export * from './session.js';
+export * from './stock.js';

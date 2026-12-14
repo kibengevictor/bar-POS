@@ -12,6 +12,7 @@ import { RefundsScreen } from './screens/RefundsScreen';
 import { ReportsScreen } from './screens/ReportsScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
 import { SaleScreen } from './screens/SaleScreen';
+import { StockScreen } from './screens/StockScreen';
 import { TablesScreen } from './screens/TablesScreen';
 import { EmptyState, ErrorBanner } from './ui';
 
@@ -23,6 +24,7 @@ const SECTIONS = [
   'categories',
   'payment-methods',
   'tables',
+  'stock',
   'reports',
 ] as const;
 type Section = (typeof SECTIONS)[number];
@@ -35,6 +37,7 @@ const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string; managerOnly?: boole
   { id: 'categories', label: 'Categories' },
   { id: 'payment-methods', label: 'Payment methods' },
   { id: 'tables', label: 'Tables' },
+  { id: 'stock', label: 'Stock and recipes', managerOnly: true },
   { id: 'reports', label: 'Reports', managerOnly: true },
 ];
 
@@ -196,6 +199,13 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
               ) : null}
               {section === 'tables' ? (
                 <TablesScreen catalog={catalog} canManage={canManage} />
+              ) : null}
+              {section === 'stock' ? (
+                canManage ? (
+                  <StockScreen catalog={catalog} />
+                ) : (
+                  <EmptyState>Stock and recipes are available to managers and owners.</EmptyState>
+                )
               ) : null}
               {section === 'reports' ? (
                 canManage ? (
