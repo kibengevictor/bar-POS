@@ -4,13 +4,17 @@ import {
   sumUgx,
   type CatalogProduct,
   type CatalogResponse,
+  type MergeOrdersResult,
+  type MoveOrderResult,
   type OpenOrdersResult,
   type OrderLineSummary,
   type OrderSummary,
   type RegisterSummary,
   type SessionSummary,
+  type SplitOrderResult,
   type SyncOrderInput,
   type SyncOrderResult,
+  type VoidOrderLineResult,
 } from '@barpos/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -57,6 +61,10 @@ function newId(): string {
 
 function moneyInput(value: number): string {
   return value === 0 ? '' : String(value);
+}
+
+function orderLabel(order: OrderSummary): string {
+  return order.tab_name ?? order.table_name ?? order.receipt_no ?? 'Walk-in';
 }
 
 function lineFromOrder(line: OrderLineSummary): CartLine {
@@ -106,6 +114,8 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
   const [cart, setCart] = useState<CartLine[]>([]);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderVersion, setOrderVersion] = useState<number | undefined>(undefined);
+  const [serverLineIds, setServerLineIds] = useState<Set<string>>(() => new Set());
+  const [actionBusy, setActionBusy] = useState(false);
   const [existingPaidTotal, setExistingPaidTotal] = useState(0);
   const [locked, setLocked] = useState(false);
   const [tableId, setTableId] = useState(NONE_TABLE);
@@ -273,6 +283,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
 
   const methods = catalog.payment_methods.filter((method) => method.active);
   const cashMethod = methods.find((method) => method.is_cash) ?? methods[0] ?? null;
+  const canMoveOrders = user?.role === 'manager' || user?.role === 'owner';
   const tables = catalog.tables.filter((table) => table.active);
   const totals = useMemo(() => cartMath(cart), [cart]);
   const amountDue = Math.max(0, totals.total - existingPaidTotal);
@@ -435,6 +446,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
         setReceiptQueued(true);
         setOrderId(queued.id);
         setOrderVersion(1);
+        setServerLineIds(new Set());
         setExistingPaidTotal(totals.total);
         setLocked(false);
         setCart([]);
@@ -449,6 +461,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
       const order = result.result.order;
       setOrderId(order.id);
       setOrderVersion(order.version);
+      setServerLineIds(new Set(order.lines.map((line) => line.id)));
       setExistingPaidTotal(order.paid_total);
       setLocked(order.payments.some((payment) => !payment.is_change));
       setReceiptQueued(false);
@@ -493,10 +506,265 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     onError: (mutationError) => setError(describeError(mutationError)),
   });
 
+  function applyOrder(order: OrderSummary, message: string): void {
+    setOrderId(order.id);
+    setOrderVersion(order.version);
+    setServerLineIds(new Set(order.lines.map((line) => line.id)));
+    setExistingPaidTotal(order.paid_total);
+    setLocked(order.payments.some((payment) => !payment.is_change));
+    setTableId(order.table_id ?? NONE_TABLE);
+    setTabName(order.tab_name ?? '');
+    setNote(order.note ?? '');
+    setCart(order.lines.filter((line) => line.voided_at === null).map(lineFromOrder));
+    setPaymentsOpen(false);
+    setTenders([]);
+    setReceipt(null);
+    setError(null);
+    setNotice(message);
+  }
+
+  async function moveOpenOrder(order: OrderSummary): Promise<void> {
+    if (!canMoveOrders) {
+      setError('Only a manager or owner can move a tab.');
+      return;
+    }
+    const tableAnswer = window.prompt(
+      `Move ${orderLabel(order)} to table. Type a table name, or leave blank to keep the current table.`,
+      order.table_name ?? '',
+    );
+    if (tableAnswer === null) {
+      return;
+    }
+    const table =
+      tableAnswer.trim().length === 0
+        ? undefined
+        : tables.find((item) => item.name.toLowerCase() === tableAnswer.trim().toLowerCase());
+    if (tableAnswer.trim().length > 0 && table === undefined) {
+      setError('That table was not found.');
+      return;
+    }
+    const tabAnswer = window.prompt(
+      `Tab name for ${orderLabel(order)}. Clear it to remove the tab name.`,
+      order.tab_name ?? '',
+    );
+    if (tabAnswer === null) {
+      return;
+    }
+
+    setActionBusy(true);
+    setError(null);
+    try {
+      const result = await apiFetch<MoveOrderResult>(`/orders/${order.id}/move`, {
+        method: 'POST',
+        body: {
+          ...(table === undefined ? {} : { table_id: table.id }),
+          tab_name: tabAnswer.trim().length === 0 ? null : tabAnswer.trim(),
+          version: order.version,
+        },
+      });
+      if (orderId === order.id) {
+        applyOrder(
+          result.order,
+          `Moved ${orderLabel(result.order)} to ${result.order.table_name ?? 'no table'}.`,
+        );
+      } else {
+        setNotice(`Moved ${orderLabel(result.order)} to ${result.order.table_name ?? 'no table'}.`);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
+    } catch (actionError) {
+      setError(describeError(actionError));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function mergeOpenOrder(order: OrderSummary): Promise<void> {
+    if (!canMoveOrders) {
+      setError('Only a manager or owner can merge tabs.');
+      return;
+    }
+    const candidates = openOrders.filter((item) => item.id !== order.id);
+    if (candidates.length === 0) {
+      setError('There is no other open tab to merge into.');
+      return;
+    }
+    const menu = candidates
+      .map((item, index) => `${index + 1}. ${orderLabel(item)} · ${formatUgx(item.total)}`)
+      .join('\n');
+    const answer = window.prompt(
+      `Merge ${orderLabel(order)} into which tab? Type its number.\n${menu}`,
+      '1',
+    );
+    if (answer === null) {
+      return;
+    }
+    const index = Number(answer) - 1;
+    const target = Number.isInteger(index) ? candidates[index] : undefined;
+    if (target === undefined) {
+      setError('Choose one of the listed open tabs.');
+      return;
+    }
+
+    setActionBusy(true);
+    setError(null);
+    try {
+      const result = await apiFetch<MergeOrdersResult>(`/orders/${target.id}/merge`, {
+        method: 'POST',
+        body: { source_order_id: order.id, version: target.version },
+      });
+      if (orderId === target.id) {
+        applyOrder(result.order, `Merged ${orderLabel(order)} into ${orderLabel(result.order)}.`);
+      } else if (orderId === order.id) {
+        resetSale();
+        setNotice(`Merged ${orderLabel(order)} into ${orderLabel(result.order)}.`);
+      } else {
+        setNotice(`Merged ${orderLabel(order)} into ${orderLabel(result.order)}.`);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
+    } catch (actionError) {
+      setError(describeError(actionError));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function splitOpenOrder(order: OrderSummary): Promise<void> {
+    if (!canMoveOrders) {
+      setError('Only a manager or owner can split tabs.');
+      return;
+    }
+    const lines = order.lines.filter((line) => line.voided_at === null && line.qty > 0);
+    if (lines.length === 0) {
+      setError('This order has no lines to split.');
+      return;
+    }
+    const menu = lines
+      .map(
+        (line, index) =>
+          `${index + 1}. ${line.name_snapshot} · ${line.qty} at ${formatUgx(line.unit_price)}`,
+      )
+      .join('\n');
+    const lineAnswer = window.prompt(
+      `Split which line from ${orderLabel(order)}? Type its number.\n${menu}`,
+      '1',
+    );
+    if (lineAnswer === null) {
+      return;
+    }
+    const lineIndex = Number(lineAnswer) - 1;
+    const line = Number.isInteger(lineIndex) ? lines[lineIndex] : undefined;
+    if (line === undefined) {
+      setError('Choose one of the listed lines.');
+      return;
+    }
+    const qtyAnswer = window.prompt(
+      `How many ${line.name_snapshot} should move to the new tab? 1 to ${line.qty}.`,
+      line.qty === 1 ? '1' : '1',
+    );
+    if (qtyAnswer === null) {
+      return;
+    }
+    const qty = Number(qtyAnswer);
+    if (!Number.isInteger(qty) || qty < 1 || qty > line.qty) {
+      setError(`Enter a whole quantity from 1 to ${line.qty}.`);
+      return;
+    }
+    const tabAnswer = window.prompt('Name for the new tab.', `${orderLabel(order)} split`);
+    if (tabAnswer === null) {
+      return;
+    }
+    const tableAnswer = window.prompt(
+      'Optional table for the new tab. Type a table name, or leave blank for no table.',
+      '',
+    );
+    if (tableAnswer === null) {
+      return;
+    }
+    const table =
+      tableAnswer.trim().length === 0
+        ? undefined
+        : tables.find((item) => item.name.toLowerCase() === tableAnswer.trim().toLowerCase());
+    if (tableAnswer.trim().length > 0 && table === undefined) {
+      setError('That table was not found.');
+      return;
+    }
+
+    setActionBusy(true);
+    setError(null);
+    try {
+      const result = await apiFetch<SplitOrderResult>(`/orders/${order.id}/split`, {
+        method: 'POST',
+        body: {
+          id: newId(),
+          version: order.version,
+          table_id: table?.id ?? null,
+          tab_name: tabAnswer.trim().length === 0 ? null : tabAnswer.trim(),
+          lines: [{ line_id: line.id, qty }],
+        },
+      });
+      if (orderId === order.id) {
+        applyOrder(
+          result.order,
+          `Split ${qty} × ${line.name_snapshot} to ${orderLabel(result.split_order)}.`,
+        );
+      } else {
+        setNotice(`Split ${qty} × ${line.name_snapshot} to ${orderLabel(result.split_order)}.`);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
+    } catch (actionError) {
+      setError(describeError(actionError));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function voidCartLine(lineId: string): Promise<void> {
+    if (orderId === null || user === null) {
+      return;
+    }
+    const reason = window.prompt('Why is this line being voided?')?.trim() ?? '';
+    if (reason.length === 0) {
+      setError('A void reason is required.');
+      return;
+    }
+
+    let approval: { username: string; pin: string } | undefined;
+    if (user.role === 'cashier') {
+      const username = window.prompt('Manager username for approval.', 'manager')?.trim() ?? '';
+      if (username.length === 0) {
+        return;
+      }
+      const pin = window.prompt('Manager PIN for approval.')?.trim() ?? '';
+      if (pin.length === 0) {
+        return;
+      }
+      approval = { username, pin };
+    }
+
+    setActionBusy(true);
+    setError(null);
+    try {
+      const result = await apiFetch<VoidOrderLineResult>(
+        `/orders/${orderId}/lines/${lineId}/void`,
+        {
+          method: 'POST',
+          body: { reason, ...(approval === undefined ? {} : { approval }) },
+        },
+      );
+      applyOrder(result.order, 'Line voided and the order total was updated.');
+      void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
+    } catch (actionError) {
+      setError(describeError(actionError));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   function resetSale(): void {
     setCart([]);
     setOrderId(null);
     setOrderVersion(undefined);
+    setServerLineIds(new Set());
     setExistingPaidTotal(0);
     setLocked(false);
     setTableId(NONE_TABLE);
@@ -594,6 +862,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     }
     setOrderId(order.id);
     setOrderVersion(order.version);
+    setServerLineIds(new Set(order.lines.map((line) => line.id)));
     setExistingPaidTotal(order.paid_total);
     setLocked(order.payments.some((payment) => !payment.is_change));
     setTableId(order.table_id ?? NONE_TABLE);
@@ -1017,6 +1286,16 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
                           placeholder="Line note"
                           disabled={locked}
                         />
+                        {orderId !== null && serverLineIds.has(line.id) && !locked ? (
+                          <button
+                            type="button"
+                            className="link-button"
+                            onClick={() => void voidCartLine(line.id)}
+                            disabled={actionBusy}
+                          >
+                            Void
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="link-button"
@@ -1117,11 +1396,39 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
                         >
                           Resume
                         </button>
+                        {canMoveOrders ? (
+                          <>
+                            <button
+                              type="button"
+                              className="button button-small"
+                              onClick={() => void moveOpenOrder(order)}
+                              disabled={actionBusy}
+                            >
+                              Move
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-small"
+                              onClick={() => void mergeOpenOrder(order)}
+                              disabled={actionBusy || openOrders.length < 2}
+                            >
+                              Merge
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-small"
+                              onClick={() => void splitOpenOrder(order)}
+                              disabled={actionBusy || order.lines.length === 0}
+                            >
+                              Split
+                            </button>
+                          </>
+                        ) : null}
                         <button
                           type="button"
                           className="button button-small"
                           onClick={() => cancel.mutate(order.id)}
-                          disabled={cancel.isPending}
+                          disabled={cancel.isPending || actionBusy}
                         >
                           Cancel
                         </button>

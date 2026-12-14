@@ -2,6 +2,8 @@ import {
   calcLine,
   sumUgx,
   type CancelOrderInput,
+  type MergeOrdersInput,
+  type MoveOrderInput,
   type OpenOrdersQuery,
   type OrderLineInput,
   type OrderLineSummary,
@@ -9,13 +11,19 @@ import {
   type OrderStatus,
   type OrderSummary,
   type RefundOrderInput,
+  type SplitOrderInput,
+  type SplitOrderResult,
   type SyncOrderInput,
+  type VoidOrderLineInput,
 } from '@barpos/shared';
 import { randomUUID } from 'node:crypto';
 import type { Kysely, Transaction } from 'kysely';
 import { sql } from 'kysely';
 import { writeAudit } from '../audit.js';
+import { approveWithPin } from '../auth/service.js';
+import { hasPermission } from '../auth/permissions.js';
 import type { AuthUser } from '../auth/types.js';
+import type { Config } from '../config.js';
 import type { Database } from '../db/schema.js';
 import { AppError } from '../errors.js';
 
@@ -971,6 +979,507 @@ export async function cancelOrder(
       entityId: order.id,
       before: order,
       after: detail,
+      reason: input.reason.trim(),
+    });
+    return detail;
+  });
+}
+
+async function confirmedPaymentExists(
+  trx: Transaction<Database>,
+  businessId: string,
+  orderId: string,
+): Promise<boolean> {
+  const payment = await trx
+    .selectFrom('payments')
+    .select('id')
+    .where('business_id', '=', businessId)
+    .where('order_id', '=', orderId)
+    .where('status', '=', 'confirmed')
+    .where('is_change', '=', false)
+    .executeTakeFirst();
+  return payment !== undefined;
+}
+
+async function assertOrderLinesUnlocked(
+  trx: Transaction<Database>,
+  businessId: string,
+  order: OrderRow,
+): Promise<void> {
+  if (order.status !== 'open') {
+    throw new AppError('ORDER_FINAL');
+  }
+  if (await confirmedPaymentExists(trx, businessId, order.id)) {
+    throw new AppError('ORDER_LOCKED');
+  }
+}
+
+async function assertActiveTable(
+  trx: Transaction<Database>,
+  businessId: string,
+  tableId: string | null | undefined,
+): Promise<void> {
+  if (tableId === undefined || tableId === null) {
+    return;
+  }
+  const table = await trx
+    .selectFrom('tables')
+    .select('id')
+    .where('business_id', '=', businessId)
+    .where('id', '=', tableId)
+    .where('active', '=', true)
+    .executeTakeFirst();
+  if (table === undefined) {
+    throw new AppError('VALIDATION_FAILED', { message: 'Table not found or inactive.' });
+  }
+}
+
+async function recalculateOrderTotals(
+  trx: Transaction<Database>,
+  businessId: string,
+  orderId: string,
+  version: number,
+): Promise<void> {
+  const lines = await trx
+    .selectFrom('order_lines')
+    .select(['qty', 'unit_price', 'line_total', 'line_tax'])
+    .where('business_id', '=', businessId)
+    .where('order_id', '=', orderId)
+    .where('voided_at', 'is', null)
+    .execute();
+
+  let total = 0;
+  let taxTotal = 0;
+  let discountTotal = 0;
+  for (const line of lines) {
+    total = sumUgx([total, line.line_total]);
+    taxTotal = sumUgx([taxTotal, line.line_tax]);
+    discountTotal = sumUgx([discountTotal, line.unit_price * line.qty - line.line_total]);
+  }
+
+  await trx
+    .updateTable('orders')
+    .set({
+      total,
+      tax_total: taxTotal,
+      discount_total: discountTotal,
+      version,
+    })
+    .where('business_id', '=', businessId)
+    .where('id', '=', orderId)
+    .execute();
+}
+
+export async function moveOrder(
+  db: Kysely<Database>,
+  actor: AuthUser,
+  orderId: string,
+  input: MoveOrderInput,
+): Promise<OrderSummary> {
+  return db.transaction().execute(async (trx) => {
+    const order = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', orderId)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+
+    if (order === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+    }
+    if (order.status !== 'open') {
+      throw new AppError('ORDER_FINAL');
+    }
+    if (input.version !== undefined && input.version !== order.version) {
+      throw new AppError('VERSION_CONFLICT');
+    }
+
+    await assertActiveTable(trx, actor.businessId, input.table_id);
+    const tableId = input.table_id === undefined ? order.table_id : input.table_id;
+    const tabName = input.tab_name === undefined ? order.tab_name : blankToNull(input.tab_name);
+
+    await trx
+      .updateTable('orders')
+      .set({
+        table_id: tableId,
+        tab_name: tabName,
+        version: order.version + 1,
+      })
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', order.id)
+      .execute();
+
+    const detail = await loadOrderDetail(trx, actor.businessId, order.id);
+    await writeAudit(trx, {
+      businessId: actor.businessId,
+      actorId: actor.id,
+      action: 'order.moved',
+      entityType: 'order',
+      entityId: order.id,
+      before: order,
+      after: detail,
+      reason: detail.tab_name ?? detail.table_name ?? null,
+    });
+    return detail;
+  });
+}
+
+export async function mergeOrders(
+  db: Kysely<Database>,
+  actor: AuthUser,
+  targetOrderId: string,
+  input: MergeOrdersInput,
+): Promise<OrderSummary> {
+  return db.transaction().execute(async (trx) => {
+    if (targetOrderId === input.source_order_id) {
+      throw new AppError('VALIDATION_FAILED', {
+        message: 'An order cannot be merged into itself.',
+      });
+    }
+
+    const rows = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', 'in', [targetOrderId, input.source_order_id])
+      .orderBy('id')
+      .forUpdate()
+      .execute()) as OrderRow[];
+
+    const target = rows.find((row) => row.id === targetOrderId);
+    const source = rows.find((row) => row.id === input.source_order_id);
+    if (target === undefined || source === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+    }
+    if (target.status !== 'open' || source.status !== 'open') {
+      throw new AppError('ORDER_FINAL');
+    }
+    if (input.version !== undefined && input.version !== target.version) {
+      throw new AppError('VERSION_CONFLICT');
+    }
+    if (target.session_id !== source.session_id) {
+      throw new AppError('VALIDATION_FAILED', {
+        message: 'Orders can only be merged within the same session.',
+      });
+    }
+    if (
+      (await confirmedPaymentExists(trx, actor.businessId, target.id)) ||
+      (await confirmedPaymentExists(trx, actor.businessId, source.id))
+    ) {
+      throw new AppError('ORDER_LOCKED', {
+        message: 'Orders with payments cannot be merged.',
+      });
+    }
+
+    const sourceLine = await trx
+      .selectFrom('order_lines')
+      .select('id')
+      .where('business_id', '=', actor.businessId)
+      .where('order_id', '=', source.id)
+      .executeTakeFirst();
+    if (sourceLine === undefined) {
+      throw new AppError('VALIDATION_FAILED', { message: 'The source order has no lines.' });
+    }
+
+    await trx
+      .updateTable('order_lines')
+      .set({ order_id: target.id })
+      .where('business_id', '=', actor.businessId)
+      .where('order_id', '=', source.id)
+      .execute();
+
+    await recalculateOrderTotals(trx, actor.businessId, target.id, target.version + 1);
+    await trx
+      .updateTable('orders')
+      .set({
+        status: 'cancelled',
+        total: 0,
+        tax_total: 0,
+        discount_total: 0,
+        cancelled_at: new Date(),
+        cancel_reason: `Merged into ${target.tab_name ?? target.id}`,
+        version: source.version + 1,
+      })
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', source.id)
+      .execute();
+
+    const [targetDetail, sourceDetail] = await Promise.all([
+      loadOrderDetail(trx, actor.businessId, target.id),
+      loadOrderDetail(trx, actor.businessId, source.id),
+    ]);
+    await writeAudit(trx, {
+      businessId: actor.businessId,
+      actorId: actor.id,
+      action: 'order.merged',
+      entityType: 'order',
+      entityId: target.id,
+      before: { target, source },
+      after: { target: targetDetail, source: sourceDetail },
+      reason: targetDetail.tab_name ?? targetDetail.table_name ?? null,
+    });
+    return targetDetail;
+  });
+}
+
+export async function splitOrder(
+  db: Kysely<Database>,
+  actor: AuthUser,
+  orderId: string,
+  input: SplitOrderInput,
+): Promise<SplitOrderResult> {
+  if (input.id === orderId) {
+    throw new AppError('VALIDATION_FAILED', { message: 'The split order needs a new id.' });
+  }
+
+  return db.transaction().execute(async (trx) => {
+    const order = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', orderId)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+
+    if (order === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+    }
+
+    const existingSplit = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', input.id)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+    if (existingSplit !== undefined) {
+      if (existingSplit.session_id !== order.session_id || existingSplit.created_by !== actor.id) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'That split order id is already in use.',
+        });
+      }
+      const [original, split] = await Promise.all([
+        loadOrderDetail(trx, actor.businessId, order.id),
+        loadOrderDetail(trx, actor.businessId, existingSplit.id),
+      ]);
+      return { order: original, split_order: split };
+    }
+
+    await assertOrderLinesUnlocked(trx, actor.businessId, order);
+    if (input.version !== undefined && input.version !== order.version) {
+      throw new AppError('VERSION_CONFLICT');
+    }
+    await assertActiveTable(trx, actor.businessId, input.table_id);
+
+    const lines = (await trx
+      .selectFrom('order_lines')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('order_id', '=', order.id)
+      .execute()) as OrderLineRow[];
+    const linesById = new Map(lines.map((line) => [line.id, line]));
+    const requested = new Map(input.lines.map((line) => [line.line_id, line.qty]));
+
+    for (const [lineId, qty] of requested) {
+      const line = linesById.get(lineId);
+      if (line === undefined) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'A line does not belong to this order.',
+        });
+      }
+      if (line.voided_at !== null) {
+        throw new AppError('VALIDATION_FAILED', { message: 'A voided line cannot be split.' });
+      }
+      if (qty > line.qty) {
+        throw new AppError('VALIDATION_FAILED', {
+          message: 'The split quantity is larger than the line quantity.',
+        });
+      }
+    }
+
+    let remainingQty = 0;
+    for (const line of lines) {
+      if (line.voided_at === null) {
+        remainingQty += line.qty - (requested.get(line.id) ?? 0);
+      }
+    }
+    if (remainingQty <= 0) {
+      throw new AppError('VALIDATION_FAILED', {
+        message: 'Leave at least one item on the original order.',
+      });
+    }
+
+    const now = new Date();
+    await trx
+      .insertInto('orders')
+      .values({
+        id: input.id,
+        business_id: actor.businessId,
+        session_id: order.session_id,
+        register_id: order.register_id,
+        status: 'open',
+        table_id: input.table_id ?? null,
+        tab_name: blankToNull(input.tab_name),
+        note: null,
+        created_by: actor.id,
+      })
+      .execute();
+
+    for (const [lineId, qty] of requested) {
+      const line = linesById.get(lineId)!;
+      const remaining = line.qty - qty;
+      if (remaining === 0) {
+        await trx
+          .updateTable('order_lines')
+          .set({
+            voided_at: now,
+            voided_by: actor.id,
+            void_reason: 'Split to a new tab',
+          })
+          .where('business_id', '=', actor.businessId)
+          .where('id', '=', line.id)
+          .where('order_id', '=', order.id)
+          .execute();
+      } else {
+        const totals = lineTotals(line.unit_price, remaining, line.discount_bp, line.tax_rate_bp);
+        await trx
+          .updateTable('order_lines')
+          .set({
+            qty: remaining,
+            line_total: totals.lineTotal,
+            line_tax: totals.lineTax,
+          })
+          .where('business_id', '=', actor.businessId)
+          .where('id', '=', line.id)
+          .where('order_id', '=', order.id)
+          .execute();
+      }
+
+      const splitTotals = lineTotals(line.unit_price, qty, line.discount_bp, line.tax_rate_bp);
+      await trx
+        .insertInto('order_lines')
+        .values({
+          id: randomUUID(),
+          business_id: actor.businessId,
+          order_id: input.id,
+          product_id: line.product_id,
+          name_snapshot: line.name_snapshot,
+          unit_price: line.unit_price,
+          qty,
+          discount_bp: line.discount_bp,
+          tax_rate_bp: line.tax_rate_bp,
+          line_total: splitTotals.lineTotal,
+          line_tax: splitTotals.lineTax,
+          note: line.note,
+        })
+        .execute();
+    }
+
+    await recalculateOrderTotals(trx, actor.businessId, order.id, order.version + 1);
+    await recalculateOrderTotals(trx, actor.businessId, input.id, 1);
+
+    const [originalDetail, splitDetail] = await Promise.all([
+      loadOrderDetail(trx, actor.businessId, order.id),
+      loadOrderDetail(trx, actor.businessId, input.id),
+    ]);
+    await writeAudit(trx, {
+      businessId: actor.businessId,
+      actorId: actor.id,
+      action: 'order.split',
+      entityType: 'order',
+      entityId: order.id,
+      before: order,
+      after: { order: originalDetail, split_order: splitDetail },
+      reason: splitDetail.tab_name ?? splitDetail.table_name ?? null,
+    });
+    return { order: originalDetail, split_order: splitDetail };
+  });
+}
+
+export async function voidOrderLine(
+  db: Kysely<Database>,
+  config: Config,
+  actor: AuthUser,
+  orderId: string,
+  lineId: string,
+  input: VoidOrderLineInput,
+): Promise<OrderSummary> {
+  return db.transaction().execute(async (trx) => {
+    const order = (await trx
+      .selectFrom('orders')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', orderId)
+      .forUpdate()
+      .executeTakeFirst()) as OrderRow | undefined;
+
+    if (order === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order not found.' });
+    }
+    if (order.status !== 'open') {
+      throw new AppError('ORDER_FINAL');
+    }
+
+    const line = (await trx
+      .selectFrom('order_lines')
+      .selectAll()
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', lineId)
+      .where('order_id', '=', order.id)
+      .forUpdate()
+      .executeTakeFirst()) as OrderLineRow | undefined;
+    if (line === undefined) {
+      throw new AppError('NOT_FOUND', { message: 'Order line not found.' });
+    }
+    if (line.voided_at !== null) {
+      return loadOrderDetail(trx, actor.businessId, order.id);
+    }
+
+    if (await confirmedPaymentExists(trx, actor.businessId, order.id)) {
+      throw new AppError('ORDER_LOCKED', {
+        message: 'This order has payments. Refund it instead of voiding a line.',
+      });
+    }
+
+    let approverId = actor.id;
+    if (!hasPermission(actor.role, 'orders:void:approve')) {
+      if (input.approval === undefined) {
+        throw new AppError('APPROVAL_REQUIRED');
+      }
+      const approver = await approveWithPin(
+        trx,
+        config,
+        actor.businessId,
+        input.approval.username,
+        input.approval.pin,
+      );
+      approverId = approver.id;
+    }
+
+    await trx
+      .updateTable('order_lines')
+      .set({
+        voided_at: new Date(),
+        voided_by: approverId,
+        void_reason: input.reason.trim(),
+      })
+      .where('business_id', '=', actor.businessId)
+      .where('id', '=', line.id)
+      .where('order_id', '=', order.id)
+      .execute();
+
+    await recalculateOrderTotals(trx, actor.businessId, order.id, order.version + 1);
+
+    const detail = await loadOrderDetail(trx, actor.businessId, order.id);
+    await writeAudit(trx, {
+      businessId: actor.businessId,
+      actorId: actor.id,
+      action: 'order.line_voided',
+      entityType: 'order',
+      entityId: order.id,
+      before: line,
+      after: { order: detail, approved_by: approverId },
       reason: input.reason.trim(),
     });
     return detail;

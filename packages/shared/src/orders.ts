@@ -61,6 +61,74 @@ export const cancelOrderSchema = z
   .strict();
 export type CancelOrderInput = z.infer<typeof cancelOrderSchema>;
 
+export const approvalSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .min(3)
+      .max(64)
+      .regex(/^[a-zA-Z0-9._-]+$/)
+      .transform((value) => value.toLowerCase()),
+    pin: z.string().regex(/^\d{4,6}$/),
+  })
+  .strict();
+export type ApprovalInput = z.infer<typeof approvalSchema>;
+
+export const voidOrderLineSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(500),
+    approval: approvalSchema.optional(),
+  })
+  .strict();
+export type VoidOrderLineInput = z.infer<typeof voidOrderLineSchema>;
+
+const orderVersionSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
+
+export const moveOrderSchema = z
+  .object({
+    table_id: z.uuid().nullable().optional(),
+    tab_name: z.string().trim().max(100).nullable().optional(),
+    version: orderVersionSchema,
+  })
+  .strict()
+  .refine((value) => value.table_id !== undefined || value.tab_name !== undefined, {
+    message: 'Provide a table or tab name to move the order.',
+    path: ['table_id'],
+  });
+export type MoveOrderInput = z.infer<typeof moveOrderSchema>;
+
+export const mergeOrdersSchema = z
+  .object({
+    source_order_id: z.uuid(),
+    version: orderVersionSchema,
+  })
+  .strict();
+export type MergeOrdersInput = z.infer<typeof mergeOrdersSchema>;
+
+export const splitOrderLineSchema = z
+  .object({
+    line_id: z.uuid(),
+    qty: z.number().int().min(1).max(1000),
+  })
+  .strict();
+export type SplitOrderLineInput = z.infer<typeof splitOrderLineSchema>;
+
+export const splitOrderSchema = z
+  .object({
+    id: z.uuid(),
+    table_id: z.uuid().nullable().optional(),
+    tab_name: z.string().trim().max(100).nullable().optional(),
+    version: orderVersionSchema,
+    lines: z.array(splitOrderLineSchema).min(1).max(200),
+  })
+  .strict()
+  .refine((value) => new Set(value.lines.map((line) => line.line_id)).size === value.lines.length, {
+    message: 'Line ids must be unique',
+    path: ['lines'],
+  });
+export type SplitOrderInput = z.infer<typeof splitOrderSchema>;
+
 export const refundLineSchema = z
   .object({
     original_line_id: z.uuid(),
@@ -188,4 +256,21 @@ export interface RefundOrderResult {
 
 export interface OrderLookupResult {
   order: OrderSummary;
+}
+
+export interface VoidOrderLineResult {
+  order: OrderSummary;
+}
+
+export interface MoveOrderResult {
+  order: OrderSummary;
+}
+
+export interface MergeOrdersResult {
+  order: OrderSummary;
+}
+
+export interface SplitOrderResult {
+  order: OrderSummary;
+  split_order: OrderSummary;
 }

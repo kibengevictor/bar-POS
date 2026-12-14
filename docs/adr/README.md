@@ -28,6 +28,8 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 019 | Order sync and payment settlement                     | Accepted |
 | 020 | Refunds as new negative orders                        | Accepted |
 | 021 | Offline outbox and app-shell cache                    | Accepted |
+| 022 | Transactional tab operations and approved line voids  | Accepted |
+| 023 | Manager reports from operational tables with CSV      | Accepted |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

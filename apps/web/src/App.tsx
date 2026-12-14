@@ -9,6 +9,7 @@ import { LoginPage } from './screens/LoginPage';
 import { PaymentMethodsScreen } from './screens/PaymentMethodsScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
 import { RefundsScreen } from './screens/RefundsScreen';
+import { ReportsScreen } from './screens/ReportsScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
 import { SaleScreen } from './screens/SaleScreen';
 import { TablesScreen } from './screens/TablesScreen';
@@ -22,6 +23,7 @@ const SECTIONS = [
   'categories',
   'payment-methods',
   'tables',
+  'reports',
 ] as const;
 type Section = (typeof SECTIONS)[number];
 
@@ -33,6 +35,7 @@ const NAV_ITEMS: ReadonlyArray<{ id: Section; label: string; managerOnly?: boole
   { id: 'categories', label: 'Categories' },
   { id: 'payment-methods', label: 'Payment methods' },
   { id: 'tables', label: 'Tables' },
+  { id: 'reports', label: 'Reports', managerOnly: true },
 ];
 
 function isSection(value: string): value is Section {
@@ -193,6 +196,13 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
               ) : null}
               {section === 'tables' ? (
                 <TablesScreen catalog={catalog} canManage={canManage} />
+              ) : null}
+              {section === 'reports' ? (
+                canManage ? (
+                  <ReportsScreen />
+                ) : (
+                  <EmptyState>Reports are available to managers and owners.</EmptyState>
+                )
               ) : null}
             </>
           )}

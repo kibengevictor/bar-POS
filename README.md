@@ -3,16 +3,16 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M6 — refunds, printing and offline selling.** The API skeleton, migration runner,
+**Current status: M8 — tabs, management reports and CSV export.** The API skeleton, migration runner,
 database container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
 data. Authentication, revocable sessions, the role matrix and owner-only user management are
 complete. Managers can set up the menu, all roles can open a shift and reconcile cash, and the till
 can save tabs or tables, take split cash/mobile-money payments, calculate change, assign a receipt
 and deduct stock. Managers can look up a paid receipt, refund selected quantities with optional
-restocking, and print refund receipts. Paid sales taken while the API is unreachable can wait in a
-browser outbox and sync later. Reporting and the remaining back-office milestones arrive later (see
-the project documentation).
+restocking, and print refund receipts. Managers can move, merge and split tabs, void unpaid lines
+with manager PIN approval, and view sales, open-tab, stock, void/refund and audit reports as JSON or
+CSV. Paid sales taken while the API is unreachable can wait in a browser outbox and sync later.
 
 ## Requirements
 
@@ -67,14 +67,18 @@ The back office opens on **Sell**. Choose the active register, then tap products
 A sale can stay open as a tab or table, or go straight to payment. The same screen lists open orders
 for the current session, resumes one, or cancels an unpaid order with a reason.
 
-| Route                            | Purpose                                              |
-| -------------------------------- | ---------------------------------------------------- |
-| `POST /orders/sync`              | Create or update an order; optionally add payments   |
-| `GET /orders/open`               | Open orders, optionally filtered by session/register |
-| `GET /orders/:id`                | Full order with lines and payments                   |
-| `GET /orders/lookup?receipt_no=` | Find a paid order by receipt number                  |
-| `POST /orders/:id/refund`        | Refund selected quantities from a paid order         |
-| `POST /orders/:id/cancel`        | Cancel an unpaid order with a mandatory reason       |
+| Route                                 | Purpose                                              |
+| ------------------------------------- | ---------------------------------------------------- |
+| `POST /orders/sync`                   | Create or update an order; optionally add payments   |
+| `GET /orders/open`                    | Open orders, optionally filtered by session/register |
+| `GET /orders/:id`                     | Full order with lines and payments                   |
+| `GET /orders/lookup?receipt_no=`      | Find a paid order by receipt number                  |
+| `POST /orders/:id/refund`             | Refund selected quantities from a paid order         |
+| `POST /orders/:id/cancel`             | Cancel an unpaid order with a mandatory reason       |
+| `POST /orders/:id/move`               | Move an open order to a table or rename its tab      |
+| `POST /orders/:id/merge`              | Merge another open order into this one               |
+| `POST /orders/:id/split`              | Split line quantities into a new open order          |
+| `POST /orders/:id/lines/:lineId/void` | Void an unpaid line with a reason                    |
 
 The client sends stable UUIDs for the order, lines and payments. The server snapshots product name,
 price and tax, recalculates every total, enforces the cashier's discount limit and returns the final
@@ -106,6 +110,37 @@ Both the sale-complete and refund-complete screens have a **Print** action using
 dialog. Print CSS targets an 80 mm receipt and hides the application chrome, so a normal browser or
 a thermal printer driver can produce the receipt. Receipt header, footer, address, phone and TIN
 come from catalogue settings.
+
+## Tab operations and voids
+
+Managers and owners can move an open order between tables, rename its tab, merge two open tabs in the
+same session into one, or split selected line quantities into a new open order. Merge and split work
+only before the first confirmed payment; the server recalculates both orders and writes an audit
+event. The source of a merge is cancelled with a permanent `Merged into ...` reason, while a split
+leaves at least one item on the original order.
+
+A cashier can void an unpaid line by supplying a reason and a manager username/PIN in the same
+request. Managers and owners with `orders:void:approve` can void directly without an approval block.
+The line is soft-voided, the order total is recalculated and the approver is stored in `voided_by`.
+Paid orders must be refunded instead of edited.
+
+## Management reports
+
+The **Reports** screen is available to owners and managers. It accepts an inclusive date range in the
+business timezone and displays sales summaries by day, product, category, staff, hour and payment
+method; live open tabs; stock levels and wastage/adjustment variance; voids, refunds and discounts
+with reasons; and the audit log.
+
+| Route                        | Permission     | CSV output                           |
+| ---------------------------- | -------------- | ------------------------------------ |
+| `GET /reports/sales`         | `reports:view` | Daily sales summary                  |
+| `GET /reports/open-tabs`     | `reports:view` | Live open tabs                       |
+| `GET /reports/stock`         | `reports:view` | Stock levels and variance            |
+| `GET /reports/voids-refunds` | `reports:view` | Voids, refunds and discounts         |
+| `GET /reports/audit`         | `audit:view`   | Audit events, optional action filter |
+
+Pass `format=csv` to download any report. CSV responses set `text/csv` and an attachment filename.
+The audit route also accepts `action` (for example `order.line_voided`) and `entity_type` filters.
 
 ## Offline selling
 
@@ -210,14 +245,15 @@ apps/
     src/users/         owner-only staff management
     src/catalog/       catalogue service, CSV parser and importer
     src/sessions/      session opening, cash movements, close reports
-    src/orders/        order sync, payments, receipts and stock deduction
+    src/orders/        order sync, payments, receipts, stock and tab operations
+    src/reports/       management report queries and CSV formatting
     src/routes/        parse, validate, check role, call a service
     src/plugins/       request id, error handler, auth middleware
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
   web/                 Vite + React back office and register screen
     public/sw.js       production app-shell service worker
-    src/screens/       sell, refunds, register/cash, categories, products, payment methods, tables
+    src/screens/       sell, refunds, reports, register/cash, categories, products, payment methods, tables
     src/api.ts         fetch client with the shared error envelope
     src/auth.tsx       bearer session and current user
     src/cache.ts       localStorage cache for offline reloads
@@ -256,7 +292,9 @@ constraint. Catalogue rows cannot be deleted. New businesses get a version row a
 cash movements, and blocks changes to the financial fields and report of a closed session. Only the
 opening and closing notes remain editable after close. M6 adds no schema change: refund lines reuse
 the existing `refunded_line_id`, negative order/payment values and `refund_return` stock movement
-kind already permitted by the M1–M5 schema.
+kind already permitted by the M1–M5 schema. M7 and M8 also need no schema change: tab operations
+reuse existing order/line fields, and reports read existing orders, payments, stock movements and
+audit rows.
 
 ## Ground rules already enforced
 
@@ -280,6 +318,12 @@ kind already permitted by the M1–M5 schema.
   payment, assign one receipt on payment and deduct recipe stock in the same transaction.
 - Refunds are new negative paid orders, never edits to the original sale. They consume their own
   receipt, return stock optionally and are idempotent by refund UUID.
+- Tab moves, merges and splits are transactional, tenant-scoped and audited; merges leave the source
+  cancelled, and splits preserve line snapshots and leave items on the original tab.
+- Voiding an unpaid line requires a reason and either an approving manager PIN or a manager/owner
+  session; paid orders are never edited.
+- Management reports are manager/owner only, date ranges use the business timezone, and every
+  report has a CSV export.
 - Paid sales can wait in a browser outbox when the API is unreachable; queued payloads are replayed
   through the same idempotent `orders/sync` contract and only fully paid sales are accepted.
 - Errors use one envelope: `{ "error": { "code", "message", "details", "request_id" } }`.

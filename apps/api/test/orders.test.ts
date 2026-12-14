@@ -1,10 +1,13 @@
 import { runMigrations, runSeed } from '@barpos/db';
 import type {
   ApiErrorBody,
+  MoveOrderResult,
   OpenOrdersResult,
   OrderSummary,
+  SplitOrderResult,
   SessionSummary,
   SyncOrderResult,
+  VoidOrderLineResult,
 } from '@barpos/shared';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
@@ -565,6 +568,183 @@ suite('orders and payments', () => {
     expect(result.statusCode).toBe(422);
     expect((result.json() as ApiErrorBody).error.code).toBe('ORDER_NOT_PAID');
     await cancel(managerToken, open.id, 'Test cleanup');
+  });
+
+  it('moves open orders between tables and tabs with manager permission', async () => {
+    const payload = orderPayload([line(CLUB_BEER, 1)], {
+      table_id: '11111111-1111-4111-8111-111111111801',
+      tab_name: 'Move source',
+    });
+    const order = await createOrder(cashierToken, payload);
+
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/move`,
+      headers: bearer(cashierToken),
+      payload: {
+        table_id: '11111111-1111-4111-8111-111111111802',
+        tab_name: 'Move target',
+        version: order.version,
+      },
+    });
+    expect(denied.statusCode).toBe(403);
+
+    const moved = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/move`,
+      headers: bearer(managerToken),
+      payload: {
+        table_id: '11111111-1111-4111-8111-111111111802',
+        tab_name: 'Move target',
+        version: order.version,
+      },
+    });
+    expect(moved.statusCode).toBe(200);
+    const movedOrder = (moved.json() as MoveOrderResult).order;
+    expect(movedOrder).toMatchObject({
+      table_name: 'T2',
+      tab_name: 'Move target',
+      total: 4_000,
+      version: order.version + 1,
+    });
+
+    await cancel(managerToken, order.id, 'Move test cleanup');
+  });
+
+  it('merges open tabs and cancels the now-empty source order', async () => {
+    const target = await createOrder(
+      cashierToken,
+      orderPayload([line(CLUB_BEER, 1)], { tab_name: 'Merge target' }),
+    );
+    const source = await createOrder(
+      cashierToken,
+      orderPayload([line(COCA_COLA, 2)], { tab_name: 'Merge source' }),
+    );
+
+    const merged = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${target.id}/merge`,
+      headers: bearer(managerToken),
+      payload: { source_order_id: source.id, version: target.version },
+    });
+    expect(merged.statusCode).toBe(200);
+    const mergedOrder = (merged.json() as { order: OrderSummary }).order;
+    expect(mergedOrder.lines).toHaveLength(2);
+    expect(mergedOrder.total).toBe(target.total + source.total);
+    expect(mergedOrder.version).toBe(target.version + 1);
+
+    const sourceLookup = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders/${source.id}`,
+      headers: bearer(managerToken),
+    });
+    const cancelledSource = (sourceLookup.json() as { order: OrderSummary }).order;
+    expect(cancelledSource.status).toBe('cancelled');
+    expect(cancelledSource.lines).toHaveLength(0);
+    expect(cancelledSource.total).toBe(0);
+    expect(cancelledSource.cancel_reason).toContain('Merged into');
+
+    await cancel(managerToken, target.id, 'Merge test cleanup');
+  });
+
+  it('splits quantities to a new tab and stays idempotent on retry', async () => {
+    const order = await createOrder(
+      cashierToken,
+      orderPayload([line(CLUB_BEER, 3)], { tab_name: 'Split source' }),
+    );
+    const splitId = randomUUID();
+    const splitPayload = {
+      id: splitId,
+      table_id: '11111111-1111-4111-8111-111111111803',
+      tab_name: 'Split target',
+      version: order.version,
+      lines: [{ line_id: order.lines[0]!.id, qty: 1 }],
+    };
+
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/split`,
+      headers: bearer(managerToken),
+      payload: splitPayload,
+    });
+    expect(split.statusCode).toBe(200);
+    const result = split.json() as SplitOrderResult;
+    expect(result.order).toMatchObject({ total: 8_000, version: order.version + 1 });
+    expect(result.order.lines[0]).toMatchObject({ qty: 2, line_total: 8_000 });
+    expect(result.split_order).toMatchObject({
+      id: splitId,
+      table_name: 'T3',
+      tab_name: 'Split target',
+      total: 4_000,
+      status: 'open',
+    });
+    expect(result.split_order.lines[0]).toMatchObject({ qty: 1, line_total: 4_000 });
+
+    const retry = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/split`,
+      headers: bearer(managerToken),
+      payload: splitPayload,
+    });
+    expect(retry.statusCode).toBe(200);
+    const retried = retry.json() as SplitOrderResult;
+    expect(retried.order.version).toBe(order.version + 1);
+    expect(retried.order.lines[0]?.qty).toBe(2);
+    expect(retried.split_order.id).toBe(splitId);
+
+    await cancel(managerToken, order.id, 'Split test cleanup');
+    await cancel(managerToken, splitId, 'Split test cleanup');
+  });
+
+  it('voids sent lines only after manager PIN approval', async () => {
+    const order = await createOrder(
+      cashierToken,
+      orderPayload([line(CLUB_BEER, 2)], { tab_name: 'Void source' }),
+    );
+    const lineId = order.lines[0]!.id;
+
+    const missingApproval = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/lines/${lineId}/void`,
+      headers: bearer(cashierToken),
+      payload: { reason: 'Spilled' },
+    });
+    expect(missingApproval.statusCode).toBe(403);
+    expect((missingApproval.json() as ApiErrorBody).error.code).toBe('APPROVAL_REQUIRED');
+
+    const wrongPin = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/lines/${lineId}/void`,
+      headers: bearer(cashierToken),
+      payload: {
+        reason: 'Spilled',
+        approval: { username: 'manager', pin: '9999' },
+      },
+    });
+    expect(wrongPin.statusCode).toBe(403);
+    expect((wrongPin.json() as ApiErrorBody).error.code).toBe('APPROVAL_FAILED');
+
+    const approved = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${order.id}/lines/${lineId}/void`,
+      headers: bearer(cashierToken),
+      payload: {
+        reason: 'Spilled',
+        approval: { username: 'manager', pin: '1234' },
+      },
+    });
+    expect(approved.statusCode).toBe(200);
+    const voided = (approved.json() as VoidOrderLineResult).order;
+    expect(voided.total).toBe(0);
+    expect(voided.discount_total).toBe(0);
+    expect(voided.version).toBe(order.version + 1);
+    expect(voided.lines[0]).toMatchObject({
+      void_reason: 'Spilled',
+      voided_by: '11111111-1111-4111-8111-111111111102',
+      qty: 2,
+    });
+
+    await cancel(managerToken, order.id, 'Void test cleanup');
   });
 
   it('blocks session close while an order is open, then closes and rejects new sales', async () => {

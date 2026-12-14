@@ -7,6 +7,7 @@ import { AppError } from '../errors.js';
 import { writeAudit } from '../audit.js';
 import { hashSecret, verifySecret } from './passwords.js';
 import { hashToken, mintToken } from './tokens.js';
+import { hasPermission } from './permissions.js';
 import { toSessionUser, type AuthContext, type AuthUser, type SessionUser } from './types.js';
 
 const PIN_LOCKOUT_INTERVAL = sql`now() + interval '15 minutes'`;
@@ -207,6 +208,90 @@ export async function loginWithPin(
   }
 
   return db.transaction().execute((trx) => issueSession(trx, config, user, 'pin', meta));
+}
+
+export async function approveWithPin(
+  db: Kysely<Database>,
+  config: Config,
+  businessId: string,
+  username: string,
+  pin: string,
+  meta: LoginMeta = {},
+): Promise<AuthUser> {
+  const user = await findUserByUsername(db, username, businessId);
+  if (user === null || user.pin_hash === null) {
+    await verifySecret(null, pin);
+    throw new AppError('APPROVAL_FAILED');
+  }
+
+  const now = new Date();
+  if (user.pin_locked_until !== null) {
+    if (user.pin_locked_until > now) {
+      throw new AppError('PIN_LOCKED');
+    }
+
+    await db
+      .updateTable('users')
+      .set({ failed_pin_attempts: 0, pin_locked_until: null })
+      .where('id', '=', user.id)
+      .where('business_id', '=', user.business_id)
+      .execute();
+    user.failed_pin_attempts = 0;
+    user.pin_locked_until = null;
+  }
+
+  const valid = await verifySecret(user.pin_hash, pin);
+  if (!valid) {
+    const updated = await db
+      .updateTable('users')
+      .set({
+        failed_pin_attempts: sql<number>`failed_pin_attempts + 1`,
+        pin_locked_until: sql<Date | null>`
+          CASE
+            WHEN failed_pin_attempts + 1 >= ${config.pinMaxAttempts} THEN ${PIN_LOCKOUT_INTERVAL}
+            ELSE pin_locked_until
+          END
+        `,
+      })
+      .where('id', '=', user.id)
+      .where('business_id', '=', user.business_id)
+      .returning(['pin_locked_until'])
+      .executeTakeFirst();
+
+    const lockedUntil = updated?.pin_locked_until;
+    const locked = lockedUntil !== null && lockedUntil !== undefined && lockedUntil > new Date();
+    await auditLoginFailure(
+      db,
+      user,
+      locked ? 'auth.approval_locked' : 'auth.approval_failed',
+      meta,
+    );
+    throw new AppError(locked ? 'PIN_LOCKED' : 'APPROVAL_FAILED');
+  }
+
+  if (!user.active || !hasPermission(user.role, 'orders:void:approve')) {
+    await auditLoginFailure(db, user, 'auth.approval_failed', meta);
+    throw new AppError('APPROVAL_FAILED');
+  }
+
+  await db
+    .updateTable('users')
+    .set({ failed_pin_attempts: 0, pin_locked_until: null })
+    .where('id', '=', user.id)
+    .where('business_id', '=', user.business_id)
+    .execute();
+
+  await writeAudit(db, {
+    businessId: user.business_id,
+    actorId: user.id,
+    action: 'auth.approval',
+    entityType: 'user',
+    entityId: user.id,
+    after: { permission: 'orders:void:approve' },
+    device: meta.device ?? null,
+  });
+
+  return toAuthUser(user);
 }
 
 export async function authenticateToken(

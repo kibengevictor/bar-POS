@@ -1281,6 +1281,58 @@ tbody tr:hover {
   font-size: 0.75rem;
 }
 
+.report-controls {
+  margin-bottom: 1rem;
+}
+
+.report-controls .panel-body {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.report-range {
+  max-width: 42rem;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.stat-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  background: rgb(18 24 35 / 0.75);
+}
+
+.stat-card span {
+  color: var(--text-subtle);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stat-card strong {
+  font-size: 1.05rem;
+}
+
+.report-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 1000px) {
+  .report-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media print {
   @page {
     size: 80mm auto;

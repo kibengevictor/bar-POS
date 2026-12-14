@@ -65,6 +65,20 @@ All notable changes to this project are recorded here. The format follows
 - 80 mm browser print styling and receipt branding from catalogue settings.
 - ADR-020 (refund orders) and ADR-021 (offline outbox and shell cache).
 
+- Manager/owner tab operations: move an open order, merge two unpaid tabs in the same session, and
+  split line quantities into a new open order, all transactional, version-checked and audited.
+- Cashier line voids with a reason and manager PIN approval, plus direct manager/owner voids; the
+  line is soft-voided, totals are recalculated and the approver is recorded.
+- Shared move, merge, split and void Zod schemas, result types, error codes and real-PostgreSQL tests
+  for permissions, totals, idempotent splits, merged source cancellation and approval failures.
+- Management report API and CSV exports for sales (day/product/category/staff/hour/payment method),
+  open tabs, stock levels and variance, voids/refunds/discounts, and audit events.
+- A manager/owner **Reports** screen with date range, report tabs, audit action filter and CSV
+  download using the current bearer token.
+- Shared report query schemas and response types, report service queries, CSV formatting and API
+  tests covering totals, permissions, filters, validation and CSV headers.
+- ADR-022 (tab operations and approved voids) and ADR-023 (management reports and CSV).
+
 ### Changed
 
 - API routes now use the `/api/v1` base path for auth, current-user and user management.
@@ -82,6 +96,8 @@ All notable changes to this project are recorded here. The format follows
 - README now documents M6 refunds, browser receipt printing, offline selling and the outbox, and
   the new Refunds screen; the UI also caches data for offline reloads.
 - ESLint now recognizes service-worker globals in `apps/web/public/sw.js`.
+- README now documents M7 tab operations/voids and M8 management reports; the back office navigation
+  includes Reports. M7 and M8 require no schema migration.
 
 ## [0.1.0] - 2026-12-08
 
