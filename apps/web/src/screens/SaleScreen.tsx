@@ -23,12 +23,14 @@ import { useAuth } from '../auth';
 import { CACHE_KEYS, readCache, writeCache } from '../cache';
 import { nullableText, wholeNumberOrNull } from '../forms';
 import {
+  archiveQueuedOrder,
   enqueuePaidOrder,
   flushOutbox,
-  readOutbox,
   retryQueuedOrder,
   type QueuedOrder,
+  type SyncedQueuedSale,
 } from '../offline';
+import { countOutbox, useOnlineStatus, useOutbox } from '../useOutbox';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
 
 const REGISTER_KEY = 'barpos.registerId';
@@ -102,8 +104,10 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
   const { user } = useAuth();
   const businessId = user?.business_id ?? '';
   const queryClient = useQueryClient();
-  const [online, setOnline] = useState(() => window.navigator.onLine);
-  const [queue, setQueue] = useState<QueuedOrder[]>([]);
+  const online = useOnlineStatus();
+  const outboxQuery = useOutbox(businessId);
+  const queue = outboxQuery.data ?? [];
+  const queueCounts = countOutbox(outboxQuery.data);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [receiptQueued, setReceiptQueued] = useState(false);
   const [registerId, setRegisterId] = useState(
@@ -184,13 +188,29 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
 
   const session = sessionQuery.data?.session ?? null;
 
+  const openOrdersCacheKey =
+    businessId.length > 0 && session !== null ? CACHE_KEYS.openOrders(businessId, session.id) : '';
   const openOrdersQuery = useQuery({
     queryKey: ['orders-open', session?.id],
     queryFn: () =>
       apiFetch<OpenOrdersResult>(`/orders/open?session_id=${encodeURIComponent(session!.id)}`),
+    initialData: () => {
+      if (businessId.length === 0 || session === null) {
+        return undefined;
+      }
+      return (
+        readCache<OpenOrdersResult>(CACHE_KEYS.openOrders(businessId, session.id)) ?? undefined
+      );
+    },
     enabled: session !== null && session.status === 'open',
   });
   const openOrders = openOrdersQuery.data?.orders ?? [];
+
+  useEffect(() => {
+    if (openOrdersQuery.data !== undefined && openOrdersCacheKey.length > 0) {
+      writeCache(openOrdersCacheKey, openOrdersQuery.data);
+    }
+  }, [openOrdersCacheKey, openOrdersQuery.data]);
 
   const receiptRef = useRef<{ order: OrderSummary | null; queued: boolean }>({
     order: null,
@@ -200,70 +220,93 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     receiptRef.current = { order: receipt, queued: receiptQueued };
   }, [receipt, receiptQueued]);
 
-  function refreshQueue(): void {
-    if (user !== null) {
-      setQueue(readOutbox(user.business_id));
-    }
-  }
-
-  async function flushQueue(): Promise<void> {
+  async function flushQueue(force = false): Promise<void> {
     if (user === null || syncingQueue) {
       return;
     }
     setSyncingQueue(true);
     try {
-      const result = await flushOutbox(user.business_id);
-      refreshQueue();
+      const result = await flushOutbox(user.business_id, { force });
       if (result.synced.length > 0) {
         void queryClient.invalidateQueries({ queryKey: ['orders-open', session?.id] });
         void queryClient.invalidateQueries({ queryKey: ['session-preview', session?.id] });
-        setNotice(`${result.synced.length} queued sale(s) synced to the server.`);
-        const active = receiptRef.current;
-        const official = result.synced.find((item) => item.order.id === active.order?.id);
-        if (active.queued && official !== undefined) {
-          setReceipt(official.order);
-          setReceiptQueued(false);
-        }
       }
       if (result.offline) {
         setNotice('Still offline. Paid sales stay queued on this device.');
+      } else if (result.retrying.length > 0) {
+        setNotice('The server is unavailable. Queued sales will retry automatically.');
+      } else if (result.failed.length > 0) {
+        setNotice(`${result.failed.length} queued sale(s) need manager review.`);
       }
-      if (result.failed.length > 0) {
-        setNotice(`${result.failed.length} queued sale(s) need attention.`);
-      }
+    } catch (flushError) {
+      setError(describeError(flushError));
     } finally {
       setSyncingQueue(false);
     }
   }
 
-  useEffect(() => {
+  async function retryProblem(orderId: string): Promise<void> {
     if (user === null) {
       return;
     }
-    refreshQueue();
-    function handleOnline(): void {
-      setOnline(true);
-      void flushQueue();
+    try {
+      await retryQueuedOrder(user.business_id, orderId);
+      await flushQueue(true);
+    } catch (retryError) {
+      setError(describeError(retryError));
     }
-    function handleOffline(): void {
-      setOnline(false);
+  }
+
+  async function archiveProblem(queued: QueuedOrder): Promise<void> {
+    if (user === null) {
+      return;
     }
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    if (window.navigator.onLine) {
-      void flushQueue();
+    const note = window.prompt(
+      `Archive queued receipt ${queued.local_receipt}. Describe how this sale was handled.`,
+    );
+    if (note === null) {
+      return;
     }
-    const timer = window.setInterval(() => {
-      if (window.navigator.onLine) {
-        void flushQueue();
+    if (note.trim().length === 0) {
+      setError('A note is required before archiving a sync problem.');
+      return;
+    }
+    try {
+      await archiveQueuedOrder(user.business_id, queued.id, note.trim());
+      setError(null);
+      setNotice(`${queued.local_receipt} archived from the sync problems list.`);
+    } catch (archiveError) {
+      setError(describeError(archiveError));
+    }
+  }
+
+  useEffect(() => {
+    if (businessId.length === 0) {
+      return;
+    }
+    function handleSynced(event: Event): void {
+      const detail = (event as CustomEvent<{ businessId: string; sales: SyncedQueuedSale[] }>)
+        .detail;
+      if (detail.businessId !== businessId || detail.sales.length === 0) {
+        return;
       }
-    }, 30_000);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      window.clearInterval(timer);
-    };
-  }, [user?.business_id, session?.id]);
+      const active = receiptRef.current;
+      const official = detail.sales.find((item) => item.result.order.id === active.order?.id);
+      if (active.queued && official !== undefined) {
+        setReceipt(official.result.order);
+        setReceiptQueued(false);
+        setNotice(
+          `${official.local_receipt} synced as official receipt ${
+            official.result.order.receipt_no ?? official.result.order.id
+          }.`,
+        );
+        return;
+      }
+      setNotice(`${detail.sales.length} queued sale(s) synced to the server.`);
+    }
+    window.addEventListener('barpos:outbox-synced', handleSynced);
+    return () => window.removeEventListener('barpos:outbox-synced', handleSynced);
+  }, [businessId]);
 
   const products = catalog.products.filter((product) => product.active);
   const categories = catalog.categories.filter((category) => category.active);
@@ -343,7 +386,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
           tenderTotal >= totals.total &&
           isNetworkError(error)
         ) {
-          const queued = enqueuePaidOrder(
+          const queued = await enqueuePaidOrder(
             user.business_id,
             registerId,
             input,
@@ -454,7 +497,6 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
         setPaymentsOpen(false);
         setError(null);
         setNotice(null);
-        setQueue(readOutbox(user.business_id));
         return;
       }
 
@@ -1443,14 +1485,16 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
               <section className="panel">
                 <div className="panel-heading">
                   <div>
-                    <h3>Offline queue</h3>
-                    <span className="muted">{queue.length} sale(s) waiting for the server</span>
+                    <h3>{queueCounts.failed > 0 ? 'Sync problems' : 'Offline queue'}</h3>
+                    <span className="muted">
+                      {queueCounts.waiting} waiting · {queueCounts.failed} need review
+                    </span>
                   </div>
                   <button
                     type="button"
                     className="button button-small"
-                    onClick={() => void flushQueue()}
-                    disabled={syncingQueue || !online}
+                    onClick={() => void flushQueue(true)}
+                    disabled={syncingQueue || !online || queueCounts.waiting === 0}
                   >
                     {syncingQueue ? 'Syncing...' : 'Sync now'}
                   </button>
@@ -1464,23 +1508,37 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
                           {formatUgx(queued.total)} · {queued.line_count} line(s) ·{' '}
                           {new Date(queued.queued_at).toLocaleString()}
                         </span>
+                        {queued.status === 'pending' && queued.next_attempt_at !== null ? (
+                          <span className="muted">
+                            Next retry {new Date(queued.next_attempt_at).toLocaleTimeString()}
+                          </span>
+                        ) : null}
                         {queued.last_error === null ? null : (
                           <span className="queue-error">{queued.last_error}</span>
                         )}
                       </div>
                       <div className="row-actions">
-                        {queued.status === 'failed' && user !== null ? (
-                          <button
-                            type="button"
-                            className="button button-small"
-                            onClick={() => {
-                              retryQueuedOrder(user.business_id, queued.id);
-                              refreshQueue();
-                              void flushQueue();
-                            }}
-                          >
-                            Retry
-                          </button>
+                        {queued.status === 'failed' ? (
+                          canMoveOrders ? (
+                            <>
+                              <button
+                                type="button"
+                                className="button button-small"
+                                onClick={() => void retryProblem(queued.id)}
+                              >
+                                Retry
+                              </button>
+                              <button
+                                type="button"
+                                className="button button-small"
+                                onClick={() => void archiveProblem(queued)}
+                              >
+                                Archive
+                              </button>
+                            </>
+                          ) : (
+                            <span className="pill pill-muted">Manager review</span>
+                          )
                         ) : (
                           <span className="pill pill-muted">Pending</span>
                         )}

@@ -87,6 +87,21 @@ All notable changes to this project are recorded here. The format follows
   permissions, balances, stock-take variance, retries, recipes, sale deduction and refund returns.
 - ADR-022 (tab operations and approved voids), ADR-023 (management reports and CSV) and ADR-024
   (stock items, recipes and movements).
+- IndexedDB offline database (`barpos-offline`) for the paid-sale outbox, local-to-official receipt
+  mappings, archived sync problems and a mirror of cached user, catalogue, register, session and open
+  order data, with migration from the earlier `localStorage` outbox.
+- Sequential outbox replay with exponential backoff for transient server errors, automatic sync on
+  reconnect and every 30 seconds, and a manager/owner sync-problems list with retry and documented
+  archive actions. Cashiers can see problems but only managers and owners can resolve them.
+- Global online/offline and queue/sync-problem indicator in the topbar, a **Reload data** action,
+  and an explicit **Reload update** prompt for waiting service workers without automatic mid-sale
+  reloads.
+- Session safety guards: opening and closing require connectivity and closure is blocked while the
+  outbox has unsent or failed sales. Open orders are cached locally for offline display.
+- Web offline tests using fake IndexedDB for network loss, ordered sync, receipt mapping, retry
+  backoff, rejected-sale review and migration from the M6 `localStorage` outbox.
+- ADR-025 (IndexedDB offline queue, sync recovery and service-worker update prompt), superseding the
+  `localStorage` transport in ADR-021.
 
 ### Changed
 
@@ -109,6 +124,8 @@ All notable changes to this project are recorded here. The format follows
   includes Reports. M7 and M8 require no schema migration.
 - README now documents M9 stock items, recipes, movements, stock takes and low-stock behaviour; the
   back office navigation includes Stock and recipes. M9 requires no schema migration.
+- README now documents M10 IndexedDB storage, outbox retry/backoff, receipt mapping, sync problems,
+  service-worker update prompts and session close guards. M10 requires no schema migration.
 
 ## [0.1.0] - 2026-12-08
 

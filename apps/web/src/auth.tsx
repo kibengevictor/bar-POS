@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { apiFetch, clearToken, isNetworkError, readToken, writeToken } from './api';
-import { CACHE_KEYS, readCache, removeCache, writeCache } from './cache';
+import { CACHE_KEYS, readCacheAsync, removeCache, writeCache } from './cache';
 
 export interface SessionUser {
   id: string;
@@ -69,8 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
           setUser(response.user);
         }
       })
-      .catch((error: unknown) => {
-        const cached = readCache<CachedSessionUser>(CACHE_KEYS.user);
+      .catch(async (error: unknown) => {
+        const cached = await readCacheAsync<CachedSessionUser>(CACHE_KEYS.user);
         if (isNetworkError(error) && cached !== null && cached.token === token) {
           if (!cancelled) {
             setUser(cached.user);

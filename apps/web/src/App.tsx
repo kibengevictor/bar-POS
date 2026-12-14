@@ -1,6 +1,6 @@
 import type { CatalogResponse } from '@barpos/shared';
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { apiFetch, describeError } from './api';
 import { useAuth, type SessionUser } from './auth';
 import { CACHE_KEYS, readCache, writeCache } from './cache';
@@ -14,6 +14,12 @@ import { RegisterScreen } from './screens/RegisterScreen';
 import { SaleScreen } from './screens/SaleScreen';
 import { StockScreen } from './screens/StockScreen';
 import { TablesScreen } from './screens/TablesScreen';
+import {
+  applyServiceWorkerUpdate,
+  getServiceWorkerUpdateSnapshot,
+  subscribeServiceWorkerUpdate,
+} from './sw-update';
+import { countOutbox, useOfflineSync, useOnlineStatus, useOutbox } from './useOutbox';
 import { EmptyState, ErrorBanner } from './ui';
 
 const SECTIONS = [
@@ -71,7 +77,17 @@ export function App(): ReactNode {
 
 function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
   const { logout } = useAuth();
+  const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>(readSection);
+  const online = useOnlineStatus();
+  const outboxQuery = useOutbox(user.business_id);
+  const outbox = countOutbox(outboxQuery.data);
+  const updateReady = useSyncExternalStore(
+    subscribeServiceWorkerUpdate,
+    getServiceWorkerUpdateSnapshot,
+    () => false,
+  );
+  useOfflineSync(user.business_id);
 
   useEffect(() => {
     function syncSection(): void {
@@ -101,6 +117,20 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
   function navigate(next: Section): void {
     window.location.hash = next;
     setSection(next);
+  }
+
+  function reloadData(): void {
+    void queryClient.invalidateQueries();
+  }
+
+  function reloadForUpdate(): void {
+    const warning =
+      outbox.total > 0
+        ? `${outbox.total} sale(s) are still queued on this device. Reload now?`
+        : 'Reload to use the new version of the app?';
+    if (window.confirm(warning)) {
+      applyServiceWorkerUpdate();
+    }
   }
 
   const canManage = user.role !== 'cashier';
@@ -148,9 +178,42 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
               @{user.username} · <span className="capitalize">{user.role}</span>
             </span>
           </div>
-          <button type="button" className="button button-small" onClick={() => void logout()}>
-            Sign out
-          </button>
+          <div className="topbar-actions">
+            <div
+              className={
+                online ? 'sync-status sync-status-online' : 'sync-status sync-status-offline'
+              }
+              title={
+                outboxQuery.isError
+                  ? 'The local queue could not be read.'
+                  : 'Sales are saved locally before they sync.'
+              }
+            >
+              <span className="sync-dot" aria-hidden="true" />
+              <span>{online ? 'Online' : 'Offline'}</span>
+              <span className="sync-divider">·</span>
+              <span>
+                {outboxQuery.isError
+                  ? 'Queue unavailable'
+                  : outbox.failed > 0
+                    ? `${outbox.failed} sync problem${outbox.failed === 1 ? '' : 's'}`
+                    : outbox.total > 0
+                      ? `${outbox.total} queued`
+                      : 'All sales synced'}
+              </span>
+            </div>
+            <button type="button" className="button button-small" onClick={reloadData}>
+              Reload data
+            </button>
+            {updateReady ? (
+              <button type="button" className="button button-small" onClick={reloadForUpdate}>
+                Reload update
+              </button>
+            ) : null}
+            <button type="button" className="button button-small" onClick={() => void logout()}>
+              Sign out
+            </button>
+          </div>
         </header>
 
         <main className="main">

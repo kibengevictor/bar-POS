@@ -3,7 +3,7 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M9 — stock items, recipes and movements.** The API skeleton, migration runner,
+**Current status: M10 — offline IndexedDB, outbox and sync recovery.** The API skeleton, migration runner,
 database container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
 data. Authentication, revocable sessions, the role matrix and owner-only user management are
@@ -14,7 +14,8 @@ restocking, and print refund receipts. Managers can move, merge and split tabs, 
 with manager PIN approval, and view sales, open-tab, stock, void/refund and audit reports as JSON or
 CSV. Managers can also create stock items, set product recipes, record receipts, adjustments and
 wastage, run stock takes, review movement history and act on low-stock alerts. Paid sales taken while
-the API is unreachable can wait in a browser outbox and sync later.
+the API is unreachable are written to an IndexedDB outbox and synced later with retry and backoff.
+Managers can review sync problems, and a session cannot close until its queued sales sync.
 
 ## Requirements
 
@@ -172,18 +173,27 @@ Stock movements are append-only; correct a mistake with a new adjustment rather 
 
 ## Offline selling
 
-The web app caches the signed-in user, catalogue, registers and each register's current session in
-`localStorage`. Business-scoped cache keys keep data from separate tenants apart, and the cached user
-is only reused when it belongs to the stored bearer token. If the API is unreachable while loading,
-the cached values keep the till usable. The production build also registers a service worker that
-caches the app shell.
+The web app keeps a local copy of the signed-in user, catalogue, registers, current session and open
+orders. Synchronous reads use a small `localStorage` mirror for fast startup; every write is also
+stored in the `barpos-offline` IndexedDB database. Business-scoped keys keep tenants apart, and the
+cached user is only reused when it belongs to the stored bearer token. If the API is unreachable, the
+cached catalogue and open orders keep the till usable. The topbar shows online/offline state and the
+number of queued sales or sync problems, and **Reload data** refreshes the local copy on demand.
 
-When a fully paid sale fails with a network error, the till saves the complete `orders/sync` payload
-in a per-business outbox and shows a local receipt such as `L-AB12-0001`. Queued sales are retried
-automatically when the browser comes online and every 30 seconds while online. The Sell screen shows
-the queue with a manual **Sync now** and per-sale **Retry** for validation failures. A successful
-flush replaces the local receipt with the server receipt. Partially paid sales, refunds and
-inventory-changing back-office actions are not queued; they still require the API.
+When a fully paid sale fails with a network error, the complete `orders/sync` payload is written to
+the IndexedDB outbox and the receipt shows a local reference such as `L-AB12-0001`. Each local
+receipt is mapped to the official server receipt after sync and the mapping is retained in
+IndexedDB. Queued sales are replayed sequentially in queue order, automatically when the browser
+comes online and every 30 seconds while online. Network failures stop the flush and leave the queue
+intact; server errors that may be temporary use exponential backoff; validation failures become
+**sync problems** that a manager or owner can retry or archive with a note. Archived problems remain
+stored in IndexedDB rather than being silently discarded.
+
+Opening a register session and closing it require connectivity. The close action is blocked while
+the local outbox contains any unsent or failed sale, and the UI explains why. Partially paid sales,
+refunds and inventory-changing back-office actions are not queued; they still require the API. The
+production service worker caches the app shell and offers an explicit **Reload update** action when
+a new version is waiting; it never reloads a till automatically mid-sale.
 
 ## Sessions and cash
 
@@ -281,12 +291,15 @@ apps/
     src/db/            Kysely and PostgreSQL connection
     test/              API tests against real PostgreSQL
   web/                 Vite + React back office and register screen
-    public/sw.js       production app-shell service worker
+    public/sw.js       production app-shell service worker and update handshake
     src/screens/       sell, refunds, reports, stock/recipes, register/cash, categories, products, payment methods, tables
     src/api.ts         fetch client with the shared error envelope
     src/auth.tsx       bearer session and current user
-    src/cache.ts       localStorage cache for offline reloads
-    src/offline.ts     paid-sale outbox and sequential sync
+    src/cache.ts       localStorage mirror plus IndexedDB cache
+    src/idb.ts         IndexedDB stores and request helpers
+    src/offline.ts     paid-sale outbox, backoff, receipt mapping and sync problems
+    src/useOutbox.ts   outbox queries, counts, online status and automatic sync
+    src/sw-update.ts   service worker registration and update prompt
 packages/
   shared/              money helpers, error codes, Zod schemas
 db/
@@ -325,7 +338,8 @@ kind already permitted by the M1–M5 schema. M7 and M8 also need no schema chan
 reuse existing order/line fields, and reports read existing orders, payments, stock movements and
 audit rows. M9 needs no schema change either: it writes the existing `opening`, `receipt`,
 `adjustment` and `wastage` movement kinds, stores stock takes as adjustments, and replaces existing
-recipe rows.
+recipe rows. M10 also needs no schema change: the outbox, receipt mappings, sync problems and local
+cache live only in the browser's IndexedDB.
 
 ## Ground rules already enforced
 

@@ -407,6 +407,53 @@ input[type='checkbox'] {
   border-bottom: 1px solid var(--border);
 }
 
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.025);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.sync-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--text-subtle);
+}
+
+.sync-status-online .sync-dot {
+  background: var(--good);
+  box-shadow: 0 0 0 3px rgb(62 207 142 / 0.14);
+}
+
+.sync-status-offline {
+  border-color: rgb(255 122 122 / 0.35);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.sync-status-offline .sync-dot {
+  background: var(--danger);
+}
+
+.sync-divider {
+  opacity: 0.5;
+}
+
 .topbar-user {
   display: grid;
   gap: 0.08rem;

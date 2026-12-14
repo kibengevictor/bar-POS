@@ -1,6 +1,6 @@
 # 021 - Offline outbox and app-shell cache
 
-- Status: Accepted
+- Status: Superseded by [ADR-025](025-indexeddb-offline-sync.md)
 - Date: 2026-12-14
 
 ## Context

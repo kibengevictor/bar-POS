@@ -10,8 +10,10 @@ import { formatUgx } from '@barpos/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { apiFetch, describeError } from '../api';
+import { useAuth } from '../auth';
 import { nullableText, wholeNumberOrNull } from '../forms';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
+import { useOnlineStatus, useOutbox } from '../useOutbox';
 
 const REGISTER_KEY = 'barpos.registerId';
 
@@ -23,7 +25,12 @@ function formatTimestamp(value: string | null): string {
 }
 
 export function RegisterScreen(): ReactNode {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
+  const online = useOnlineStatus();
+  const outboxQuery = useOutbox(user?.business_id ?? '');
+  const unsentSales = outboxQuery.data?.length ?? 0;
+  const outboxUnknown = outboxQuery.isLoading || outboxQuery.isError;
   const [registerId, setRegisterId] = useState(
     () => window.localStorage.getItem(REGISTER_KEY) ?? '',
   );
@@ -141,6 +148,10 @@ export function RegisterScreen(): ReactNode {
   function submitOpen(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     setError(null);
+    if (!online) {
+      setError('Connect to the internet before opening a register session.');
+      return;
+    }
     const cash = wholeNumberOrNull(openingCash);
     if (cash === null) {
       setError('Opening cash must be a non-negative whole amount.');
@@ -167,6 +178,18 @@ export function RegisterScreen(): ReactNode {
   function submitClose(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     setError(null);
+    if (unsentSales > 0) {
+      setError('Sync all queued sales and resolve sync problems before closing the session.');
+      return;
+    }
+    if (outboxUnknown) {
+      setError('The local outbox could not be checked. Reopen the app before closing the session.');
+      return;
+    }
+    if (!online) {
+      setError('Connect to the internet before closing the register session.');
+      return;
+    }
     const counted = wholeNumberOrNull(countedCash);
     if (counted === null) {
       setError('Counted cash must be a non-negative whole amount.');
@@ -263,9 +286,16 @@ export function RegisterScreen(): ReactNode {
                 onChange={(event) => setOpeningNote(event.target.value)}
               />
             </label>
-            <button type="submit" className="button button-primary" disabled={open.isPending}>
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={open.isPending || !online}
+            >
               {open.isPending ? 'Opening...' : 'Open register'}
             </button>
+            {online ? null : (
+              <p className="muted">Connect to the internet to open a new session.</p>
+            )}
           </form>
         </div>
       ) : (
@@ -446,10 +476,30 @@ export function RegisterScreen(): ReactNode {
               <button
                 type="submit"
                 className="button button-primary"
-                disabled={close.isPending || preview === undefined || !preview.can_close}
+                disabled={
+                  close.isPending ||
+                  preview === undefined ||
+                  !preview.can_close ||
+                  !online ||
+                  outboxUnknown ||
+                  unsentSales > 0
+                }
               >
                 {close.isPending ? 'Closing...' : 'Close register'}
               </button>
+              {unsentSales > 0 ? (
+                <p className="difference-warning">
+                  {unsentSales} queued sale(s) must sync before this session can close.
+                </p>
+              ) : null}
+              {outboxUnknown ? (
+                <p className="difference-warning">
+                  The local outbox could not be checked. Do not close this session yet.
+                </p>
+              ) : null}
+              {online ? null : (
+                <p className="muted">Connect to the internet before closing this session.</p>
+              )}
               {preview !== undefined && preview.open_orders.length > 0 ? (
                 <p className="difference-warning">
                   Close or cancel the open orders before closing this session.
