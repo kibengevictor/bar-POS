@@ -3,7 +3,7 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M11 — receipt printing and cash drawer.** The API skeleton, migration runner,
+**Current status: M12 — production pilot readiness.** The API skeleton, migration runner,
 database container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
 data. Authentication, revocable sessions, the role matrix and owner-only user management are
@@ -16,7 +16,9 @@ CSV. Managers can also create stock items, set product recipes, record receipts,
 wastage, run stock takes, review movement history and act on low-stock alerts. Paid sales taken while
 the API is unreachable are written to an IndexedDB outbox and synced later with retry and backoff.
 Managers can review sync problems, and a session cannot close until its queued sales sync. An
-optional local print agent prints ESC/POS receipts and opens the cash drawer after cash sales.
+optional local print agent prints ESC/POS receipts and opens the cash drawer after cash sales. The
+pilot can now be built as Docker images, served over HTTPS by Caddy, bootstrapped without demo data,
+backed up with encrypted PostgreSQL dumps and checked from outside the host.
 
 ## Requirements
 
@@ -64,6 +66,42 @@ If PostgreSQL is already running somewhere else:
 ```bash
 SKIP_DOCKER=1 DATABASE_URL=postgresql://barpos:barpos_dev@localhost:5432/barpos pnpm dev
 ```
+
+## Production pilot deployment
+
+The production stack is in `docker-compose.prod.yml`. Caddy serves the built web app and proxies
+`/api`, `/health` and `/ready`; PostgreSQL and the API are not published directly. Migrations run as
+a one-shot service before the API starts. The demo seed is disabled in production.
+
+```bash
+cp .env.production.example .env.production
+# set SITE_ADDRESS, PostgreSQL credentials, DATABASE_URL and SESSION_SECRET
+export COMPOSE='docker compose --env-file .env.production -f docker-compose.prod.yml'
+$COMPOSE build
+$COMPOSE up -d db
+$COMPOSE up migrate
+$COMPOSE up -d api web
+```
+
+Create the first business, owner and register once. The command refuses to run if users already
+exist; do not keep `BOOTSTRAP_*` values in `.env.production`.
+
+```bash
+$COMPOSE run --rm --no-deps \
+  -e BOOTSTRAP_BUSINESS_NAME='Pilot Bar' \
+  -e BOOTSTRAP_OWNER_NAME='Owner Name' \
+  -e BOOTSTRAP_OWNER_USERNAME='owner' \
+  -e BOOTSTRAP_OWNER_PASSWORD='replace-with-a-unique-password' \
+  -e BOOTSTRAP_OWNER_PIN='1234' \
+  migrate node dist/bootstrap-cli.js
+```
+
+Back up PostgreSQL with `deploy/scripts/backup-db.sh`: it writes age-encrypted, checksummed dumps,
+keeps 30 daily and 12 monthly archives, and never leaves the plain dump behind. Restore drills use
+`deploy/scripts/restore-db.sh` and only target a `*_restore` database. See
+[docs/runbooks/deployment.md](docs/runbooks/deployment.md),
+[docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md) and
+[docs/runbooks/pilot.md](docs/runbooks/pilot.md), plus ADR-027.
 
 ## Orders, payments and the sell screen
 
@@ -362,7 +400,11 @@ db/
   test/                migration, seed and constraint tests
 docs/
   adr/                 architecture decision records
+deploy/
+  Caddyfile            HTTPS, SPA assets and API reverse proxy
+  scripts/             encrypted backup, restore drill and health checks
 scripts/dev.ts         one-command developer workflow
+docker-compose.prod.yml production pilot stack
 ```
 
 ## Migrations

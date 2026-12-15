@@ -52,3 +52,9 @@ jobs:
       - run: pnpm db:check
       - run: pnpm db:seed
       - run: pnpm test
+      - name: Validate production packaging
+        run: |
+          bash -n deploy/scripts/*.sh
+          cp .env.production.example .env.production
+          docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
+          rm .env.production

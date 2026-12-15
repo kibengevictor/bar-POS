@@ -112,6 +112,14 @@ All notable changes to this project are recorded here. The format follows
 - ADR-026 (local ESC/POS print agent and cash drawer).
 - ADR-025 (IndexedDB offline queue, sync recovery and service-worker update prompt), superseding the
   `localStorage` transport in ADR-021.
+- Production Docker packaging: a self-contained API image from `pnpm deploy`, a Caddy web image and
+  `docker-compose.prod.yml` with a one-shot migration service, private database/API networking,
+  HTTPS, health checks and rotated logs.
+- Idempotent one-off pilot bootstrap CLI that creates the first business, owner and register without
+  the demo seed and refuses to run when users already exist, with real-PostgreSQL tests.
+- `age`-encrypted PostgreSQL backups with checksums, 30 daily and 12 monthly archives, a safe
+  `*_restore` drill script and an external health-check script.
+- Deployment, backup/restore and one-week pilot runbooks, plus ADR-027.
 
 ### Changed
 
@@ -138,6 +146,8 @@ All notable changes to this project are recorded here. The format follows
   service-worker update prompts and session close guards. M10 requires no schema migration.
 - README now documents M11 local print-agent setup, ESC/POS transports, printer settings, automatic
   printing and cash-drawer behaviour. M11 requires no schema migration.
+- README now documents M12 production Docker packaging, the Caddy entry point, pilot bootstrap,
+  encrypted backups and the deployment runbooks. M12 requires no schema migration.
 
 ## [0.1.0] - 2026-12-08
 
