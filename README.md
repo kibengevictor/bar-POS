@@ -100,8 +100,10 @@ Back up PostgreSQL with `deploy/scripts/backup-db.sh`: it writes age-encrypted, 
 keeps 30 daily and 12 monthly archives, and never leaves the plain dump behind. Restore drills use
 `deploy/scripts/restore-db.sh` and only target a `*_restore` database. See
 [docs/runbooks/deployment.md](docs/runbooks/deployment.md),
-[docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md) and
-[docs/runbooks/pilot.md](docs/runbooks/pilot.md), plus ADR-027.
+[docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md),
+[docs/runbooks/pilot.md](docs/runbooks/pilot.md),
+[docs/runbooks/release-checklist.md](docs/runbooks/release-checklist.md) and the printable
+[till quick guide](docs/runbooks/till-quick-guide.md), plus ADR-027.
 
 ## Orders, payments and the sell screen
 

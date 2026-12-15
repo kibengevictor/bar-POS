@@ -13,6 +13,8 @@ certificates, the age identity or uploaded files.
 - Take an extra manual backup before every application update and before any data correction.
 
 Each archive has a `.sha256` file. An archive without its checksum is treated as suspect.
+Run `deploy/scripts/check-backups.sh` after the backup window; it exits nonzero when the newest
+archive is older than `BACKUP_MAX_AGE_HOURS` (26 by default) or is missing a checksum.
 
 ## Manual backup
 

@@ -14,7 +14,13 @@ week of real trading without lost sales or unexplained cash or stock differences
 - [ ] A restore drill into `*_restore` passed.
 - [ ] ESC/POS printer and cash drawer pass the M11 hardware checklist.
 - [ ] Staff know browser print is the fallback if the print agent fails.
-- [ ] External monitoring alerts on `/health` or `/ready` failure.
+- [ ] Each staff member has a PIN; development accounts are removed.
+- [ ] Payment method names match what staff say at the counter.
+- [ ] UPS and backup internet were tested with a power/network pull.
+- [ ] Each staff member received a 10-minute walkthrough and a printed
+      [till quick guide](till-quick-guide.md).
+- [ ] The paper fallback sheet and a pen are at the till.
+- [ ] External monitoring alerts on `/health`, `/ready` or a stale backup.
 
 ## Every trading day
 

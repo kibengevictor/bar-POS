@@ -118,8 +118,9 @@ All notable changes to this project are recorded here. The format follows
 - Idempotent one-off pilot bootstrap CLI that creates the first business, owner and register without
   the demo seed and refuses to run when users already exist, with real-PostgreSQL tests.
 - `age`-encrypted PostgreSQL backups with checksums, 30 daily and 12 monthly archives, a safe
-  `*_restore` drill script and an external health-check script.
-- Deployment, backup/restore and one-week pilot runbooks, plus ADR-027.
+  `*_restore` drill script, backup freshness monitoring and an external health-check script.
+- Deployment, backup/restore, release and one-week pilot runbooks, a printable till quick guide
+  and a backup freshness check, plus ADR-027.
 
 ### Changed
 

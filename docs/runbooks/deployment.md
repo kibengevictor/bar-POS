@@ -118,6 +118,7 @@ Add a daily job to root's crontab with `sudo crontab -e` and keep the output for
 
 ```cron
 17 2 * * * /opt/barpos/deploy/scripts/backup-db.sh >> /var/log/barpos-backup.log 2>&1
+47 3 * * * /opt/barpos/deploy/scripts/check-backups.sh >> /var/log/barpos-backup.log 2>&1
 ```
 
 Copy `/var/backups/barpos` off the server daily, for example with `rclone` or `restic`. A backup that
@@ -131,11 +132,15 @@ exists only on the server does not protect against disk or host loss. Follow
 - Alert after two consecutive failures. `/ready` returns 503 when PostgreSQL is unreachable or
   migrations are not current.
 - Run `deploy/scripts/check-health.sh https://<site-name>` after changes.
+- Run `deploy/scripts/check-backups.sh` after the backup window and alert on failure. It checks the
+  latest archive, checksum sidecar and age.
 - Check disk space, certificate expiry, container restarts and the backup log weekly.
 
 Do not publish ports 3000 or 5432. Do not expose the local print agent to the internet.
 
 ## 7. Update procedure
+
+Complete [release-checklist.md](release-checklist.md) before starting. Take the backup first.
 
 ```bash
 cd /opt/barpos
