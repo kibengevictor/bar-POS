@@ -250,7 +250,7 @@ function BackOfficeShell({ user }: { user: SessionUser }): ReactNode {
                   <EmptyState>Refunds are available to managers and owners.</EmptyState>
                 )
               ) : null}
-              {section === 'register' ? <RegisterScreen /> : null}
+              {section === 'register' ? <RegisterScreen catalog={catalog} /> : null}
               {section === 'products' ? (
                 <ProductsScreen catalog={catalog} canManage={canManage} />
               ) : null}

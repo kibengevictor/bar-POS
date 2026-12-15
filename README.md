@@ -3,7 +3,7 @@
 A fast, resilient point-of-sale system for bars, built for Uganda shillings (UGX), cash and
 mobile money, offline-first selling, and auditable money and stock.
 
-**Current status: M10 — offline IndexedDB, outbox and sync recovery.** The API skeleton, migration runner,
+**Current status: M11 — receipt printing and cash drawer.** The API skeleton, migration runner,
 database container, shared money package, linting, tests and CI are in place. The database enforces
 tenant-safe relationships, state checks and permanent financial rows, and ships with guarded demo
 data. Authentication, revocable sessions, the role matrix and owner-only user management are
@@ -15,7 +15,8 @@ with manager PIN approval, and view sales, open-tab, stock, void/refund and audi
 CSV. Managers can also create stock items, set product recipes, record receipts, adjustments and
 wastage, run stock takes, review movement history and act on low-stock alerts. Paid sales taken while
 the API is unreachable are written to an IndexedDB outbox and synced later with retry and backoff.
-Managers can review sync problems, and a session cannot close until its queued sales sync.
+Managers can review sync problems, and a session cannot close until its queued sales sync. An
+optional local print agent prints ESC/POS receipts and opens the cash drawer after cash sales.
 
 ## Requirements
 
@@ -109,10 +110,62 @@ is added back through `refund_return` stock movements. Repeating the request wit
 UUID returns the existing refund instead of charging twice. An unpaid order, a refund order, an
 over-quantity refund and a cashier without `refund:create` are rejected.
 
-Both the sale-complete and refund-complete screens have a **Print** action using the browser print
-dialog. Print CSS targets an 80 mm receipt and hides the application chrome, so a normal browser or
-a thermal printer driver can produce the receipt. Receipt header, footer, address, phone and TIN
-come from catalogue settings.
+Both the sale-complete and refund-complete screens have a **Browser print** action using the browser
+print dialog. Print CSS targets an 80 mm receipt and hides the application chrome, so a normal
+browser or a thermal printer driver can produce the receipt. Receipt header, footer, address, phone
+and TIN come from catalogue settings.
+
+### Local receipt printer
+
+An optional local agent adds silent ESC/POS printing and a cash-drawer kick. It supports a network
+printer on port `9100` or a file device such as `/dev/usb/lp0` on Linux. Bluetooth-only printers are
+not supported. Browser print remains available when the agent is off or unreachable.
+
+> **Hardware validation pending:** M11 has automated coverage, but it has not yet been tested on a
+> physical ESC/POS printer and cash drawer. Before treating M11 as complete, print over TCP `9100`
+> and USB, verify long-line wrapping and paper width, confirm the drawer opens for a cash sale and
+> stays closed for a mobile-money sale and a refund, and verify that a stopped agent does not block
+> a sale.
+
+Build the shared packages and start the agent:
+
+```bash
+pnpm build:deps
+pnpm --filter @barpos/print-agent dev
+```
+
+Set the printer transport in `.env` (or in the environment of the agent process). For a network
+printer:
+
+```bash
+PRINT_AGENT_PRINTER_HOST=192.168.1.50
+PRINT_AGENT_PRINTER_PORT=9100
+```
+
+For a Linux USB printer:
+
+```bash
+PRINT_AGENT_PRINTER_PATH=/dev/usb/lp0
+```
+
+The user running the agent must have write access to the device (often the `lp` group). Connect the
+cash drawer to the receipt printer's drawer port; the agent sends the standard ESC/POS kick command.
+
+The agent listens on `127.0.0.1:9101` by default. `PRINT_AGENT_ORIGINS` controls which browser
+origins may call it, and `PRINT_AGENT_TOKEN` optionally requires a bearer token. Set
+`PRINT_AGENT_WIDTH=48` for 80 mm paper, or lower it for narrower paper. The drawer kick uses
+`PRINT_AGENT_DRAWER_PIN` and the configurable on/off pulse times.
+
+Open **Register and cash**, enter the agent address and token, save, then use **Test connection**,
+**Test print** and **Open drawer**. Enable **Use the print agent** for manual **Print to printer**
+actions. Enable **Print receipt automatically after a sale** for silent printing, and **Open drawer
+after cash sales** to kick the drawer only when the sale contains a confirmed cash payment. Refund
+receipts never open the drawer. The agent exposes `GET /health`, `POST /print/receipt` and
+`POST /drawer/open`; it does not store sales or connect to the API database.
+
+If the agent is unavailable, the sale is still complete. The screen shows the print error and the
+operator can use browser print or retry after fixing the agent. Keep the agent on a trusted local
+network and do not expose its port to the internet.
 
 ## Tab operations and voids
 

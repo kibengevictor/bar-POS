@@ -1282,6 +1282,25 @@ tbody tr:hover {
   margin-right: 0.35rem;
 }
 
+.printer-panel .field-grid,
+.printer-panel .printer-options,
+.printer-panel .printer-actions,
+.printer-panel > .alert {
+  margin: 0 1.05rem;
+}
+
+.printer-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+}
+
+.printer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .checkbox-field {
   display: flex;
   align-items: center;

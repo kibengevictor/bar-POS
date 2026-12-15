@@ -13,6 +13,8 @@ import { apiFetch, describeError } from '../api';
 import { useAuth } from '../auth';
 import { CACHE_KEYS, readCache, writeCache } from '../cache';
 import { nullableText, wholeNumberOrNull } from '../forms';
+import { printReceiptToAgent } from '../printAgent';
+import { buildOrderPrintJob } from '../printing';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
 
 const REGISTER_KEY = 'barpos.registerId';
@@ -53,6 +55,8 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
   const [methodId, setMethodId] = useState('');
   const [reference, setReference] = useState('');
   const [result, setResult] = useState<OrderSummary | null>(null);
+  const [originalReceiptNo, setOriginalReceiptNo] = useState<string | null>(null);
+  const [printerBusy, setPrinterBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -124,6 +128,7 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
       setOrder(data.order);
       setRefundId(crypto.randomUUID());
       setResult(null);
+      setOriginalReceiptNo(data.order.receipt_no);
       setError(null);
       setNotice(null);
       setReason('');
@@ -142,6 +147,7 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
       setOrder(null);
       setRefundId(null);
       setResult(null);
+      setOriginalReceiptNo(null);
       setError(describeError(lookupError));
     },
   });
@@ -193,6 +199,7 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
     setOrder(null);
     setRefundId(null);
     setResult(null);
+    setOriginalReceiptNo(null);
     setLineInputs({});
     setError(null);
     setNotice(null);
@@ -306,10 +313,37 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
     });
   }
 
+  async function printRefund(): Promise<void> {
+    if (result === null) {
+      return;
+    }
+    setPrinterBusy(true);
+    setError(null);
+    try {
+      await printReceiptToAgent(
+        buildOrderPrintJob(result, catalog.settings, {
+          kind: 'refund',
+          originalReceiptNo,
+          refundReason: result.note ?? reason,
+        }),
+      );
+      setNotice('Refund receipt sent to the printer.');
+    } catch (printError) {
+      setError(
+        printError instanceof Error
+          ? printError.message
+          : 'The refund receipt could not be printed.',
+      );
+    } finally {
+      setPrinterBusy(false);
+    }
+  }
+
   function resetRefund(): void {
     setResult(null);
     setOrder(null);
     setRefundId(null);
+    setOriginalReceiptNo(null);
     setReceiptNo('');
     setLineInputs({});
     setReason('');
@@ -330,11 +364,13 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
               <button
                 type="button"
                 className="button"
-                onClick={() => {
-                  window.print();
-                }}
+                onClick={() => void printRefund()}
+                disabled={printerBusy}
               >
-                Print refund
+                {printerBusy ? 'Printing...' : 'Print to printer'}
+              </button>
+              <button type="button" className="button" onClick={() => window.print()}>
+                Browser print
               </button>
               <button type="button" className="button button-primary" onClick={resetRefund}>
                 New refund
@@ -342,6 +378,8 @@ export function RefundsScreen({ catalog }: { catalog: CatalogResponse }): ReactN
             </>
           }
         />
+        <ErrorBanner message={error} />
+        {notice === null ? null : <div className="alert alert-info">{notice}</div>}
         <div className="panel receipt-panel">
           <div className="receipt-brand">
             <strong>{catalog.settings.receipt_header ?? catalog.settings.name}</strong>

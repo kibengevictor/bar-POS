@@ -30,6 +30,13 @@ import {
   type QueuedOrder,
   type SyncedQueuedSale,
 } from '../offline';
+import {
+  openCashDrawer,
+  orderHasCashPayment,
+  printReceiptToAgent,
+  readPrintAgentSettings,
+} from '../printAgent';
+import { buildOrderPrintJob } from '../printing';
 import { countOutbox, useOnlineStatus, useOutbox } from '../useOutbox';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
 
@@ -130,6 +137,7 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
   const [receipt, setReceipt] = useState<OrderSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [printerBusy, setPrinterBusy] = useState(false);
 
   const registersCacheKey = CACHE_KEYS.registers(businessId);
   const registersQuery = useQuery({
@@ -216,9 +224,50 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     order: null,
     queued: false,
   });
+  const autoPrintedReceipt = useRef<string | null>(null);
+  const autoDrawerReceipt = useRef<string | null>(null);
   useEffect(() => {
     receiptRef.current = { order: receipt, queued: receiptQueued };
   }, [receipt, receiptQueued]);
+
+  useEffect(() => {
+    if (receipt === null) {
+      return;
+    }
+    const settings = readPrintAgentSettings();
+    if (!settings.enabled) {
+      return;
+    }
+
+    if (settings.auto_print && autoPrintedReceipt.current !== receipt.id) {
+      autoPrintedReceipt.current = receipt.id;
+      void printReceiptToAgent(
+        buildOrderPrintJob(receipt, catalog.settings, { queued: receiptQueued }),
+        settings,
+      ).catch((printError: unknown) => {
+        setError(
+          printError instanceof Error ? printError.message : 'The receipt could not be printed.',
+        );
+      });
+    }
+
+    if (
+      settings.open_drawer &&
+      autoDrawerReceipt.current !== receipt.id &&
+      orderHasCashPayment(receipt)
+    ) {
+      autoDrawerReceipt.current = receipt.id;
+      void openCashDrawer('cash_sale', receipt.receipt_no, settings).catch(
+        (drawerError: unknown) => {
+          setError(
+            drawerError instanceof Error
+              ? drawerError.message
+              : 'The cash drawer could not be opened.',
+          );
+        },
+      );
+    }
+  }, [catalog.settings, receipt, receiptQueued]);
 
   async function flushQueue(force = false): Promise<void> {
     if (user === null || syncingQueue) {
@@ -802,6 +851,26 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     }
   }
 
+  async function printReceipt(): Promise<void> {
+    if (receipt === null) {
+      return;
+    }
+    setPrinterBusy(true);
+    setError(null);
+    try {
+      await printReceiptToAgent(
+        buildOrderPrintJob(receipt, catalog.settings, { queued: receiptQueued }),
+      );
+      setNotice('Receipt sent to the printer.');
+    } catch (printError) {
+      setError(
+        printError instanceof Error ? printError.message : 'The receipt could not be printed.',
+      );
+    } finally {
+      setPrinterBusy(false);
+    }
+  }
+
   function resetSale(): void {
     setCart([]);
     setOrderId(null);
@@ -818,6 +887,8 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
     setReceiptQueued(false);
     setNotice(null);
     setError(null);
+    autoPrintedReceipt.current = null;
+    autoDrawerReceipt.current = null;
   }
 
   function chooseRegister(id: string): void {
@@ -1006,11 +1077,13 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
               <button
                 type="button"
                 className="button"
-                onClick={() => {
-                  window.print();
-                }}
+                onClick={() => void printReceipt()}
+                disabled={printerBusy}
               >
-                Print receipt
+                {printerBusy ? 'Printing...' : 'Print to printer'}
+              </button>
+              <button type="button" className="button" onClick={() => window.print()}>
+                Browser print
               </button>
               <button type="button" className="button button-primary" onClick={resetSale}>
                 New sale
@@ -1024,6 +1097,8 @@ export function SaleScreen({ catalog }: { catalog: CatalogResponse }): ReactNode
             number when the server is reachable.
           </div>
         ) : null}
+        <ErrorBanner message={error} />
+        {notice === null ? null : <div className="alert alert-info">{notice}</div>}
         <div className="panel receipt-panel">
           <div className="receipt-brand">
             <strong>{catalog.settings.receipt_header ?? catalog.settings.name}</strong>

@@ -1,5 +1,6 @@
 import type {
   CashMovementSummary,
+  CatalogResponse,
   ClosePreview,
   CloseSessionResult,
   RegisterSummary,
@@ -10,6 +11,7 @@ import { formatUgx } from '@barpos/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { apiFetch, describeError } from '../api';
+import { PrinterPanel } from '../PrinterPanel';
 import { useAuth } from '../auth';
 import { nullableText, wholeNumberOrNull } from '../forms';
 import { EmptyState, ErrorBanner, PageHeader } from '../ui';
@@ -24,7 +26,7 @@ function formatTimestamp(value: string | null): string {
   return new Date(value).toLocaleString();
 }
 
-export function RegisterScreen(): ReactNode {
+export function RegisterScreen({ catalog }: { catalog: CatalogResponse }): ReactNode {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const online = useOnlineStatus();
@@ -228,6 +230,8 @@ export function RegisterScreen(): ReactNode {
           </label>
         }
       />
+
+      <PrinterPanel catalog={catalog} />
 
       <ErrorBanner message={error} />
       {previewQuery.isError ? <ErrorBanner message={describeError(previewQuery.error)} /> : null}

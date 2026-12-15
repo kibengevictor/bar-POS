@@ -32,6 +32,7 @@ Status values: **proposed**, **accepted**, **superseded**.
 | 023 | Manager reports from operational tables with CSV      | Accepted              |
 | 024 | Stock items, recipes and append-only stock movements  | Accepted              |
 | 025 | IndexedDB offline queue, sync recovery and SW updates | Accepted              |
+| 026 | Local ESC/POS print agent and cash drawer             | Accepted              |
 
 Add a new file using `000-template.md`. Do not rewrite accepted history; supersede it with a new
 record that names the old one.

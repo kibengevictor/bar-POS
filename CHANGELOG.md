@@ -100,6 +100,16 @@ All notable changes to this project are recorded here. The format follows
   outbox has unsent or failed sales. Open orders are cached locally for offline display.
 - Web offline tests using fake IndexedDB for network loss, ordered sync, receipt mapping, retry
   backoff, rejected-sale review and migration from the M6 `localStorage` outbox.
+- Local `@barpos/print-agent` service for ESC/POS receipts and cash-drawer kicks, with file-device and
+  TCP `9100` transports, origin allow-listing, optional bearer tokens and serialized printing.
+- Shared receipt, drawer, health and error schemas, plus an agent receipt renderer for business
+  details, receipt metadata, lines, totals, payments, refund information and cut/drawer commands.
+- Local printer settings in **Register and cash**, including connection/test/drawer checks, optional
+  automatic sale printing, manual **Print to printer** actions on sale and refund receipts, and
+  drawer opening only after cash sales.
+- Shared and web tests for print-job building, ESC/POS output, agent routes, authentication, CORS,
+  printer availability and local settings.
+- ADR-026 (local ESC/POS print agent and cash drawer).
 - ADR-025 (IndexedDB offline queue, sync recovery and service-worker update prompt), superseding the
   `localStorage` transport in ADR-021.
 
@@ -126,6 +136,8 @@ All notable changes to this project are recorded here. The format follows
   back office navigation includes Stock and recipes. M9 requires no schema migration.
 - README now documents M10 IndexedDB storage, outbox retry/backoff, receipt mapping, sync problems,
   service-worker update prompts and session close guards. M10 requires no schema migration.
+- README now documents M11 local print-agent setup, ESC/POS transports, printer settings, automatic
+  printing and cash-drawer behaviour. M11 requires no schema migration.
 
 ## [0.1.0] - 2026-12-08
 
