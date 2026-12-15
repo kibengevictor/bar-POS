@@ -14,7 +14,8 @@ certificates, the age identity or uploaded files.
 
 Each archive has a `.sha256` file. An archive without its checksum is treated as suspect.
 Run `deploy/scripts/check-backups.sh` after the backup window; it exits nonzero when the newest
-archive is older than `BACKUP_MAX_AGE_HOURS` (26 by default) or is missing a checksum.
+archive is older than `BACKUP_MAX_AGE_HOURS` (26 by default), is missing a checksum or fails the
+checksum check.
 
 ## Manual backup
 

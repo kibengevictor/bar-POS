@@ -29,7 +29,7 @@ week of real trading without lost sales or unexplained cash or stock differences
 - At close, count the drawer, close the session and check the stored reconciliation report.
 - Review refunds, voids and discounts in Reports.
 - Confirm the nightly backup succeeded and the off-site copy is current.
-- Record any support issue, time and workaround in the pilot log.
+- Record any support issue, time and workaround in the [pilot log](pilot-log.md).
 
 ## Weekly checks
 

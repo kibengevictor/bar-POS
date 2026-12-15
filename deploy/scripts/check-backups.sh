@@ -29,6 +29,10 @@ if [[ ! -f "$LATEST.sha256" ]]; then
   echo "ERROR: latest backup has no checksum file: $LATEST.sha256" >&2
   exit 1
 fi
+if ! (cd "$DAILY_DIR" && sha256sum --check --status "$(basename "$LATEST.sha256")"); then
+  echo "ERROR: latest backup checksum does not match: $LATEST" >&2
+  exit 1
+fi
 
 MODIFIED="$(stat -c %Y "$LATEST")"
 NOW="$(date +%s)"

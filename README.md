@@ -102,7 +102,8 @@ keeps 30 daily and 12 monthly archives, and never leaves the plain dump behind. 
 [docs/runbooks/deployment.md](docs/runbooks/deployment.md),
 [docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md),
 [docs/runbooks/pilot.md](docs/runbooks/pilot.md),
-[docs/runbooks/release-checklist.md](docs/runbooks/release-checklist.md) and the printable
+[docs/runbooks/release-checklist.md](docs/runbooks/release-checklist.md), the
+[pilot log](docs/runbooks/pilot-log.md) and the printable
 [till quick guide](docs/runbooks/till-quick-guide.md), plus ADR-027.
 
 ## Orders, payments and the sell screen

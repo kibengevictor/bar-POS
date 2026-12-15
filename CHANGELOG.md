@@ -120,7 +120,7 @@ All notable changes to this project are recorded here. The format follows
 - `age`-encrypted PostgreSQL backups with checksums, 30 daily and 12 monthly archives, a safe
   `*_restore` drill script, backup freshness monitoring and an external health-check script.
 - Deployment, backup/restore, release and one-week pilot runbooks, a printable till quick guide
-  and a backup freshness check, plus ADR-027.
+  a pilot log template and a backup freshness check, plus ADR-027.
 
 ### Changed
 

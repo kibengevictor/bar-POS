@@ -133,7 +133,7 @@ exists only on the server does not protect against disk or host loss. Follow
   migrations are not current.
 - Run `deploy/scripts/check-health.sh https://<site-name>` after changes.
 - Run `deploy/scripts/check-backups.sh` after the backup window and alert on failure. It checks the
-  latest archive, checksum sidecar and age.
+  latest archive, checksum and age.
 - Check disk space, certificate expiry, container restarts and the backup log weekly.
 
 Do not publish ports 3000 or 5432. Do not expose the local print agent to the internet.
