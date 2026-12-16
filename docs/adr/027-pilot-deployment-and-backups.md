@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-15
 - Implements: [ADR-011](011-cloud-hosting.md)
-- Requirement: NFR-OPS-01, NFR-OPS-02, NFR-SEC-03
+- Requirement: NFR-REL-03, NFR-SEC-01, NFR-MNT-01, NFR-DATA-01
 
 ## Context
 
